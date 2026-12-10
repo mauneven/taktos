@@ -1,0 +1,31 @@
+# Rust
+core/target/
+target/
+*.rs.bk
+
+# .NET / WinUI 3
+app/bin/
+app/obj/
+tests/bin/
+tests/obj/
+*.user
+*.suo
+.vs/
+
+# Logs & temporary files
+*.log
+*.tmp
+
+# Store packaging, generated localized screenshot batches, and local publishing prompts
+/app/AppPackages/
+/app/Assets/Screenshots/
+*.msix
+*.msixupload
+*.msixbundle
+*.appx
+*.appxbundle
+*.appxsym
+*.pfx
+*.cer
+*.pdb
+STORE_SUBMISSION_MASTER.md

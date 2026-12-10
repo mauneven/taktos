@@ -1,0 +1,72 @@
+param(
+    [switch]$NoLaunch
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot   = Split-Path -Parent $PSScriptRoot
+$releaseDir = Join-Path $repoRoot "app\bin\x64\Release\net8.0-windows10.0.22621.0\win-x64"
+$coreDll    = Join-Path $repoRoot "core\target\release\taktos_core.dll"
+$installDir = Join-Path $env:LOCALAPPDATA "Programs\Taktos"
+$startMenu  = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+$shortcut   = Join-Path $startMenu "Taktos.lnk"
+
+if (-not (Test-Path (Join-Path $releaseDir "Taktos.exe"))) {
+    throw "Release build not found at $releaseDir. Run scripts\build-release.ps1 first."
+}
+
+Get-Process -Name "Taktos" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 350
+
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+$robocopyArgs = @($releaseDir, $installDir, "/MIR", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/R:3", "/W:1")
+& robocopy @robocopyArgs | Out-Null
+if ($LASTEXITCODE -ge 8) {
+    throw "robocopy failed with exit code $LASTEXITCODE"
+}
+
+if (Test-Path $coreDll) {
+    Copy-Item -Force $coreDll (Join-Path $installDir "taktos_core.dll")
+}
+
+$installedExe = Join-Path $installDir "Taktos.exe"
+$installedIco = Join-Path $installDir "Assets\Taktos.ico"
+if (-not (Test-Path $installedIco)) { $installedIco = $installedExe }
+
+$wsh = New-Object -ComObject WScript.Shell
+$lnk = $wsh.CreateShortcut($shortcut)
+$lnk.TargetPath       = $installedExe
+$lnk.WorkingDirectory = $installDir
+$lnk.IconLocation     = "$installedIco,0"
+$lnk.Description      = "Taktos - Gentle Native Windows 11 Interval Reminders"
+$lnk.Save()
+
+$uninstallBat = Join-Path $installDir "uninstall.cmd"
+@"
+@echo off
+taskkill /F /IM Taktos.exe >nul 2>&1
+del /F /Q "$shortcut" >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v Taktos /f >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Taktos" /f >nul 2>&1
+start "" /B cmd /c "timeout /t 1 /nobreak >nul & rmdir /S /Q ""$installDir"""
+"@ | Set-Content -Encoding ASCII -Path $uninstallBat
+
+$regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Taktos"
+New-Item -Path $regPath -Force | Out-Null
+$sizeKb = [int](((Get-ChildItem $installDir -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1KB)
+Set-ItemProperty -Path $regPath -Name "DisplayName"     -Value "Taktos"
+Set-ItemProperty -Path $regPath -Name "DisplayVersion"  -Value "1.0.0"
+Set-ItemProperty -Path $regPath -Name "Publisher"       -Value "Taktos Open Source"
+Set-ItemProperty -Path $regPath -Name "InstallLocation" -Value $installDir
+Set-ItemProperty -Path $regPath -Name "DisplayIcon"     -Value $installedIco
+Set-ItemProperty -Path $regPath -Name "UninstallString" -Value "`"$uninstallBat`""
+Set-ItemProperty -Path $regPath -Name "NoModify"        -Value 1 -Type DWord
+Set-ItemProperty -Path $regPath -Name "NoRepair"        -Value 1 -Type DWord
+Set-ItemProperty -Path $regPath -Name "EstimatedSize"   -Value $sizeKb -Type DWord
+
+Write-Host "TAKTOS_INSTALLED_OK -> $installedExe"
+Write-Host "START_MENU_SHORTCUT -> $shortcut"
+
+if (-not $NoLaunch) {
+    Start-Process explorer.exe $installedExe
+}
