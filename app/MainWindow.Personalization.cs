@@ -511,8 +511,8 @@ public sealed partial class MainWindow
             _hasAppliedCustomAccent = false;
 
             ClearCustomControlAccent(MasterSwitch);
-            if (_settingsViewLoaded && StartAtLoginToggle is not null)
-                ClearCustomControlAccent(StartAtLoginToggle);
+            if (_settingsView is { } sv)
+                ClearCustomControlAccent(sv.StartAtLoginToggle);
             return;
         }
 
@@ -565,8 +565,8 @@ public sealed partial class MainWindow
         RootGrid.Resources.MergedDictionaries.Add(dict);
 
         ApplyToggleSwitchAccent(MasterSwitch, baseBrush, hoverBrush, pressedBrush, fgBrush);
-        if (_settingsViewLoaded && StartAtLoginToggle is not null)
-            ApplyToggleSwitchAccent(StartAtLoginToggle, baseBrush, hoverBrush, pressedBrush, fgBrush);
+        if (_settingsView is { } svLive)
+            ApplyToggleSwitchAccent(svLive.StartAtLoginToggle, baseBrush, hoverBrush, pressedBrush, fgBrush);
     }
 
     private static void ApplyToggleSwitchAccent(ToggleSwitch sw, Brush baseBrush, Brush hoverBrush, Brush pressedBrush, Brush fgBrush)
@@ -615,18 +615,10 @@ public sealed partial class MainWindow
     {
         if (!_personalization.AmbientGlow)
         {
-            if (AmbientGlowLayer is not null)
-            {
-                AmbientGlowLayer.Visibility = Visibility.Collapsed;
-                AmbientGlowLayer.Background = null;
-            }
+            AmbientGlowLayer.Visibility = Visibility.Collapsed;
+            AmbientGlowLayer.Background = null;
             return;
         }
-
-        if (AmbientGlowLayer is null)
-            RootGrid.FindName(nameof(AmbientGlowLayer));
-        if (AmbientGlowLayer is null)
-            return;
 
         bool isDark = IsDarkTheme;
         Color c = GetAccentBaseColor();
@@ -669,20 +661,20 @@ public sealed partial class MainWindow
 
     private void ApplySettingsCardSurfaces()
     {
-        if (!_settingsViewLoaded || SettingsGeneralCard is null) return;
+        if (_settingsView is not { } sv) return;
 
         var bg = CardDefaultBrush;
         var stroke = CardBorderBrush;
 
-        SettingsGeneralCard.Background = bg;
-        SettingsGeneralCard.BorderBrush = stroke;
-        SettingsTrayCard.Background = bg;
-        SettingsTrayCard.BorderBrush = stroke;
-        SettingsAppearanceCard.Background = bg;
-        SettingsAppearanceCard.BorderBrush = stroke;
-        SettingsAboutCard.Background = bg;
-        SettingsAboutCard.BorderBrush = stroke;
-        SettingsGeneralDivider.Background = DividerBrush;
+        sv.SettingsGeneralCard.Background = bg;
+        sv.SettingsGeneralCard.BorderBrush = stroke;
+        sv.SettingsTrayCard.Background = bg;
+        sv.SettingsTrayCard.BorderBrush = stroke;
+        sv.SettingsAppearanceCard.Background = bg;
+        sv.SettingsAppearanceCard.BorderBrush = stroke;
+        sv.SettingsAboutCard.Background = bg;
+        sv.SettingsAboutCard.BorderBrush = stroke;
+        sv.SettingsGeneralDivider.Background = DividerBrush;
     }
 
     private void UpdateStatusDotBrush()
@@ -703,9 +695,10 @@ public sealed partial class MainWindow
 
     private void BuildSettingsAppearanceSection()
     {
-        if (_isWindowClosed || !_settingsInitialized || !_settingsViewLoaded || SettingsAppearanceHost is null) return;
+        if (_isWindowClosed || !_settingsInitialized || _settingsView is not { } sv) return;
 
-        SettingsAppearanceHost.Children.Clear();
+        var appearanceHost = sv.SettingsAppearanceHost;
+        appearanceHost.Children.Clear();
         bool unlocked = _supporterStore.IsSupporter;
         bool isDark = IsDarkTheme;
         var active = _personalization;
@@ -783,7 +776,7 @@ public sealed partial class MainWindow
         }
 
         banner.Child = bStack;
-        SettingsAppearanceHost.Children.Add(banner);
+        appearanceHost.Children.Add(banner);
 
         // 2. Theme Mode — Visual Theme Preview Tiles
         var themeGrid = new Grid { ColumnSpacing = 8 };
@@ -821,7 +814,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(oledBtn, 1);
         themeGrid.Children.Add(sysBtn);
         themeGrid.Children.Add(oledBtn);
-        SettingsAppearanceHost.Children.Add(MakeAppearanceSection(S("pers_theme_mode"), themeGrid));
+        appearanceHost.Children.Add(MakeAppearanceSection(S("pers_theme_mode"), themeGrid));
 
         // 3. Window Material — 4 Tactile Material Preview Tiles
         var matGrid = new Grid { ColumnSpacing = 8 };
@@ -851,7 +844,7 @@ public sealed partial class MainWindow
             Grid.SetColumn(tile, i);
             matGrid.Children.Add(tile);
         }
-        SettingsAppearanceHost.Children.Add(MakeAppearanceSection(S("pers_backdrop"), matGrid));
+        appearanceHost.Children.Add(MakeAppearanceSection(S("pers_backdrop"), matGrid));
 
         // 4. Accent Swatches — Circular Color Pills with Selection Ring & Checkmark
         var swatchBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -914,7 +907,7 @@ public sealed partial class MainWindow
             };
             swatchBar.Children.Add(swBtn);
         }
-        SettingsAppearanceHost.Children.Add(MakeAppearanceRow(S("pers_accent"), swatchBar));
+        appearanceHost.Children.Add(MakeAppearanceRow(S("pers_accent"), swatchBar));
 
         // 5. Card Style — 3 Mini Layout Preview Tiles
         var styleGrid = new Grid { ColumnSpacing = 8 };
@@ -943,7 +936,7 @@ public sealed partial class MainWindow
             Grid.SetColumn(tile, i);
             styleGrid.Children.Add(tile);
         }
-        SettingsAppearanceHost.Children.Add(MakeAppearanceSection(S("pers_card_style"), styleGrid));
+        appearanceHost.Children.Add(MakeAppearanceSection(S("pers_card_style"), styleGrid));
 
         // 6. Live Progress Bar
         var progToggle = new ToggleSwitch
@@ -966,7 +959,7 @@ public sealed partial class MainWindow
                 });
             }
         };
-        SettingsAppearanceHost.Children.Add(MakeAppearanceRow(S("pers_progress_bar"), progToggle));
+        appearanceHost.Children.Add(MakeAppearanceRow(S("pers_progress_bar"), progToggle));
 
         // 7. Ambient Accent Glow
         var glowToggle = new ToggleSwitch
@@ -989,7 +982,7 @@ public sealed partial class MainWindow
                 });
             }
         };
-        SettingsAppearanceHost.Children.Add(MakeAppearanceRow(S("pers_ambient_glow"), glowToggle));
+        appearanceHost.Children.Add(MakeAppearanceRow(S("pers_ambient_glow"), glowToggle));
     }
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]

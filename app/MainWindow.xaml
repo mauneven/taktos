@@ -6,13 +6,12 @@
     Title="Taktos">
 
     <Grid x:Name="RootGrid" PreviewKeyDown="RootGrid_PreviewKeyDown">
-        <!-- Optional Supporter Ambient Accent Glow Backdrop (lazy-loaded only when enabled) -->
+        <!-- Optional Supporter Ambient Accent Glow Backdrop -->
         <Grid x:Name="AmbientGlowLayer"
-              x:Load="False"
               IsHitTestVisible="False"
               Visibility="Collapsed" />
 
-        <Grid>
+        <Grid x:Name="MainContentGrid">
             <Grid.RowDefinitions>
                 <RowDefinition Height="38" />
                 <RowDefinition Height="*" />
@@ -129,7 +128,6 @@
                         </Border>
 
                         <TextBlock x:Name="EmptyStateText"
-                                   x:Load="False"
                                    Text=""
                                    Visibility="Collapsed"
                                    FontSize="13.5"
@@ -139,7 +137,6 @@
                                    Margin="16,40" />
 
                         <Button x:Name="AddReminderButton"
-                                x:Load="False"
                                 Visibility="Collapsed"
                                 HorizontalAlignment="Stretch"
                                 Height="40"
@@ -151,185 +148,6 @@
                                 <TextBlock x:Name="AddReminderText" Text="New reminder" FontSize="13.5" FontWeight="SemiBold" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
-                </ScrollViewer>
-            </Grid>
-
-            <!-- 3. WINDOWS 11 FLUENT SETTINGS VIEW (lazy-loaded on first Settings click) -->
-            <Grid x:Name="SettingsView"
-                  x:Load="False"
-                  Grid.Row="1"
-                  Visibility="Collapsed"
-                  MaxWidth="560"
-                  HorizontalAlignment="Stretch"
-                  Padding="24,4,24,20">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <!-- Settings Header with Native Back Button -->
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="0,0,0,18" VerticalAlignment="Center">
-                    <Button x:Name="SettingsBackButton"
-                            Width="34"
-                            Height="34"
-                            Padding="0"
-                            CornerRadius="6"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            VerticalAlignment="Center"
-                            Click="SettingsBackButton_Click">
-                        <FontIcon Glyph="&#xE72B;" FontSize="14" />
-                    </Button>
-                    <TextBlock x:Name="SettingsTitleText"
-                               Text="Settings"
-                               Style="{ThemeResource SubtitleTextBlockStyle}"
-                               FontSize="22"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-
-                <!-- Settings Cards Scroll Area -->
-                <ScrollViewer Grid.Row="1"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,0,2,0">
-                    <StackPanel Spacing="18" Padding="0,0,0,8">
-                        <!-- General Card (Language + Start with Windows) -->
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="SettingsGeneralHeader"
-                                       Text="General"
-                                       Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                       Margin="2,0,0,2" />
-                            <Border x:Name="SettingsGeneralCard"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="16,14">
-                                <StackPanel Spacing="14">
-                                    <!-- Language Row -->
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock x:Name="SettingsLanguageLabel" Text="Language" FontSize="13.5" FontWeight="Medium" />
-                                            <TextBlock x:Name="SettingsLanguageDesc"
-                                                       Text="Built-in reminders automatically follow your language until renamed"
-                                                       FontSize="12"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       TextWrapping="Wrap" />
-                                        </StackPanel>
-                                        <ComboBox x:Name="LanguageComboBox"
-                                                  Grid.Column="1"
-                                                  Width="172"
-                                                  MaxDropDownHeight="280"
-                                                  VerticalAlignment="Center"
-                                                  SelectionChanged="LanguageComboBox_SelectionChanged" />
-                                    </Grid>
-
-                                    <Border x:Name="SettingsGeneralDivider" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                                    <!-- Start with Windows Row -->
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock x:Name="SettingsStartupLabel" Text="Start with Windows" FontSize="13.5" FontWeight="Medium" />
-                                            <TextBlock x:Name="SettingsStartupDesc"
-                                                       Text="Launch silently in the system tray at sign-in"
-                                                       FontSize="12"
-                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       TextWrapping="Wrap" />
-                                        </StackPanel>
-                                        <ToggleSwitch x:Name="StartAtLoginToggle"
-                                                      Grid.Column="1"
-                                                      MinWidth="0"
-                                                      OnContent=""
-                                                      OffContent=""
-                                                      VerticalAlignment="Center"
-                                                      Toggled="StartAtLoginToggle_Toggled" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <!-- System Tray Icon Card -->
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="SettingsTrayHeader"
-                                       Text="System tray icon"
-                                       Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                       Margin="2,0,0,2" />
-                            <Border x:Name="SettingsTrayCard"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="16,14">
-                                <StackPanel Spacing="12">
-                                    <TextBlock x:Name="SettingsTrayDesc"
-                                               Text="Choose the icon displayed in the Windows taskbar tray"
-                                               FontSize="12"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               TextWrapping="Wrap" />
-                                    <Grid x:Name="TrayIconPickerGrid" ColumnSpacing="8" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-
-                        <!-- Appearance & Taktos Supporter Card -->
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="SettingsAppearanceHeader"
-                                       Text="Appearance &amp; Taktos Supporter"
-                                       Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                       Margin="2,0,0,2" />
-                            <Border x:Name="SettingsAppearanceCard"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="16,14">
-                                <StackPanel x:Name="SettingsAppearanceHost" Spacing="14" />
-                            </Border>
-                        </StackPanel>
-
-                        <!-- About Card -->
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="SettingsAboutHeader"
-                                       Text="About Taktos"
-                                       Style="{ThemeResource BodyStrongTextBlockStyle}"
-                                       Margin="2,0,0,2" />
-                            <Border x:Name="SettingsAboutCard"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="16,14">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="4">
-                                        <TextBlock Text="Taktos 1.0.2" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock x:Name="SettingsAboutDesc"
-                                                   Text="MIT Licensed · Native Windows 11 WinUI 3 + Rust Core · Zero telemetry."
-                                                   FontSize="12"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-                                    <Button x:Name="OpenConfigButton"
-                                            Grid.Column="1"
-                                            Content="Open config.toml"
-                                            FontSize="12"
-                                            VerticalAlignment="Center"
-                                            Click="OpenConfigButton_Click" />
-                                </Grid>
-                            </Border>
-                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </Grid>

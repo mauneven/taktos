@@ -79,7 +79,7 @@ public sealed partial class MainWindow : Window
     private Timer? _bgPollTimer;
     private int _bgPollBusy;
     private bool _inBackgroundPollMode;
-    private bool _settingsViewLoaded;
+    private SettingsViewControl? _settingsView;
     private bool _settingsInitialized;
     private bool _startupToggleLoaded;
     private bool _startupEnabledCached;
@@ -354,13 +354,13 @@ public sealed partial class MainWindow : Window
 
     private void PopulateLanguageCombo()
     {
-        if (!_settingsViewLoaded || LanguageComboBox is null) return;
+        if (_settingsView is not { } sv) return;
         _suppressEvents = true;
-        LanguageComboBox.Items.Clear();
-        LanguageComboBox.Items.Add(new LanguageComboItem { Code = "auto", Label = S("language_auto") });
+        sv.LanguageComboBox.Items.Clear();
+        sv.LanguageComboBox.Items.Add(new LanguageComboItem { Code = "auto", Label = S("language_auto") });
         foreach (var lang in CoreBridge.GetLanguages())
         {
-            LanguageComboBox.Items.Add(new LanguageComboItem { Code = lang.Code, Label = lang.NativeName });
+            sv.LanguageComboBox.Items.Add(new LanguageComboItem { Code = lang.Code, Label = lang.NativeName });
         }
         SelectLanguageInCombo(_state.ConfiguredLanguage);
         _suppressEvents = false;
@@ -368,21 +368,21 @@ public sealed partial class MainWindow : Window
 
     private void SelectLanguageInCombo(string configuredCode)
     {
-        if (!_settingsInitialized || !_settingsViewLoaded || LanguageComboBox is null || LanguageComboBox.Items.Count == 0) return;
+        if (!_settingsInitialized || _settingsView is not { } sv || sv.LanguageComboBox.Items.Count == 0) return;
 
         string target = string.IsNullOrWhiteSpace(configuredCode) ? "auto" : configuredCode;
-        for (int i = 0; i < LanguageComboBox.Items.Count; i++)
+        for (int i = 0; i < sv.LanguageComboBox.Items.Count; i++)
         {
-            if (LanguageComboBox.Items[i] is LanguageComboItem item
+            if (sv.LanguageComboBox.Items[i] is LanguageComboItem item
                 && string.Equals(item.Code, target, StringComparison.OrdinalIgnoreCase))
             {
-                if (LanguageComboBox.SelectedIndex != i)
-                    LanguageComboBox.SelectedIndex = i;
+                if (sv.LanguageComboBox.SelectedIndex != i)
+                    sv.LanguageComboBox.SelectedIndex = i;
                 return;
             }
         }
-        if (LanguageComboBox.SelectedIndex != 0)
-            LanguageComboBox.SelectedIndex = 0;
+        if (sv.LanguageComboBox.SelectedIndex != 0)
+            sv.LanguageComboBox.SelectedIndex = 0;
     }
 
     private async Task EnableAutostartFirstRunAsync()
@@ -390,12 +390,12 @@ public sealed partial class MainWindow : Window
         var st = await StartupManager.SetEnabledAsync(true);
         _startupEnabledCached = st.IsEnabled;
         _startupToggleLoaded = true;
-        if (_isWindowClosed || !_settingsViewLoaded) return;
+        if (_isWindowClosed || _settingsView is null) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isWindowClosed || !_settingsViewLoaded || StartAtLoginToggle is null) return;
+            if (_isWindowClosed || _settingsView is not { } sv) return;
             _suppressEvents = true;
-            StartAtLoginToggle.IsOn = st.IsEnabled;
+            sv.StartAtLoginToggle.IsOn = st.IsEnabled;
             _suppressEvents = false;
         });
     }
@@ -405,12 +405,12 @@ public sealed partial class MainWindow : Window
         var st = await StartupManager.GetStatusAsync();
         _startupEnabledCached = st.IsEnabled;
         _startupToggleLoaded = true;
-        if (_isWindowClosed || !_settingsViewLoaded) return;
+        if (_isWindowClosed || _settingsView is null) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isWindowClosed || !_settingsViewLoaded || StartAtLoginToggle is null) return;
+            if (_isWindowClosed || _settingsView is not { } sv) return;
             _suppressEvents = true;
-            StartAtLoginToggle.IsOn = st.IsEnabled;
+            sv.StartAtLoginToggle.IsOn = st.IsEnabled;
             _suppressEvents = false;
         });
     }
@@ -646,29 +646,31 @@ public sealed partial class MainWindow : Window
 
     private void EnsureSettingsViewLoaded()
     {
-        if (_settingsViewLoaded) return;
-        RootGrid.FindName(nameof(SettingsView));
-        _settingsViewLoaded = true;
+        if (_settingsView is not null) return;
+        var sv = new SettingsViewControl { Name = "SettingsView" };
+        sv.SettingsBackButton.Click += SettingsBackButton_Click;
+        sv.LanguageComboBox.SelectionChanged += LanguageComboBox_SelectionChanged;
+        sv.StartAtLoginToggle.Toggled += StartAtLoginToggle_Toggled;
+        sv.OpenConfigButton.Click += OpenConfigButton_Click;
+        Grid.SetRow(sv, 1);
+        MainContentGrid.Children.Add(sv);
+        _settingsView = sv;
         ApplySettingsCardSurfaces();
-        if (StartAtLoginToggle is not null)
-            ApplyAccentToLiveControl(StartAtLoginToggle);
+        ApplyAccentToLiveControl(sv.StartAtLoginToggle);
     }
 
     private void EnsureSettingsInitialized()
     {
         EnsureSettingsViewLoaded();
-        if (_settingsInitialized) return;
+        if (_settingsInitialized || _settingsView is not { } sv) return;
         _settingsInitialized = true;
         PopulateLanguageCombo();
         RefreshSettingsTextsAndPickers();
         if (_startupToggleLoaded)
         {
-            if (StartAtLoginToggle is not null)
-            {
-                _suppressEvents = true;
-                StartAtLoginToggle.IsOn = _startupEnabledCached;
-                _suppressEvents = false;
-            }
+            _suppressEvents = true;
+            sv.StartAtLoginToggle.IsOn = _startupEnabledCached;
+            _suppressEvents = false;
         }
         else
         {
@@ -682,8 +684,8 @@ public sealed partial class MainWindow : Window
         _showingSettings = true;
         EnsureSettingsInitialized();
         RemindersView.Visibility = Visibility.Collapsed;
-        if (SettingsView is not null)
-            SettingsView.Visibility = Visibility.Visible;
+        if (_settingsView is not null)
+            _settingsView.Visibility = Visibility.Visible;
         UpdateTrayIconPickerVisuals();
         SelectLanguageInCombo(_state.ConfiguredLanguage);
     }
@@ -691,34 +693,35 @@ public sealed partial class MainWindow : Window
     private void CloseSettingsView()
     {
         _showingSettings = false;
-        if (SettingsView is not null)
-            SettingsView.Visibility = Visibility.Collapsed;
+        if (_settingsView is not null)
+            _settingsView.Visibility = Visibility.Collapsed;
         RemindersView.Visibility = Visibility.Visible;
     }
 
     private void RefreshSettingsTextsAndPickers()
     {
-        if (!_settingsInitialized || !_settingsViewLoaded || _isWindowClosed) return;
-        SettingsTitleText.Text = S("settings");
-        ToolTipService.SetToolTip(SettingsBackButton, S("back"));
+        if (!_settingsInitialized || _settingsView is not { } sv || _isWindowClosed) return;
+        sv.SettingsTitleText.Text = S("settings");
+        ToolTipService.SetToolTip(sv.SettingsBackButton, S("back"));
+        AutomationProperties.SetName(sv.SettingsBackButton, S("back"));
         ToolTipService.SetToolTip(SettingsButton, S("settings"));
         AutomationProperties.SetName(SettingsButton, S("settings"));
 
-        SettingsGeneralHeader.Text = S("general_header");
-        SettingsLanguageLabel.Text = S("language");
-        SettingsLanguageDesc.Text = S("language_desc");
-        SettingsStartupLabel.Text = S("start_with_windows");
-        SettingsStartupDesc.Text = S("start_with_windows_desc");
+        sv.SettingsGeneralHeader.Text = S("general_header");
+        sv.SettingsLanguageLabel.Text = S("language");
+        sv.SettingsLanguageDesc.Text = S("language_desc");
+        sv.SettingsStartupLabel.Text = S("start_with_windows");
+        sv.SettingsStartupDesc.Text = S("start_with_windows_desc");
 
-        SettingsTrayHeader.Text = S("tray_header");
-        SettingsTrayDesc.Text = S("tray_desc");
+        sv.SettingsTrayHeader.Text = S("tray_header");
+        sv.SettingsTrayDesc.Text = S("tray_desc");
 
-        SettingsAppearanceHeader.Text = S("appearance_header");
-        SettingsAboutHeader.Text = S("about_header");
-        SettingsAboutDesc.Text = S("about_desc");
-        OpenConfigButton.Content = S("open_config");
+        sv.SettingsAppearanceHeader.Text = S("appearance_header");
+        sv.SettingsAboutHeader.Text = S("about_header");
+        sv.SettingsAboutDesc.Text = S("about_desc");
+        sv.OpenConfigButton.Content = S("open_config");
 
-        if (LanguageComboBox.Items.Count > 0 && LanguageComboBox.Items[0] is LanguageComboItem first)
+        if (sv.LanguageComboBox.Items.Count > 0 && sv.LanguageComboBox.Items[0] is LanguageComboItem first)
         {
             if (first.Label != S("language_auto"))
             {
@@ -732,15 +735,16 @@ public sealed partial class MainWindow : Window
 
     private void BuildTrayIconPicker()
     {
-        if (_isWindowClosed) return;
+        if (_isWindowClosed || _settingsView is not { } sv) return;
 
-        TrayIconPickerGrid.Children.Clear();
-        TrayIconPickerGrid.ColumnDefinitions.Clear();
+        var pickerGrid = sv.TrayIconPickerGrid;
+        pickerGrid.Children.Clear();
+        pickerGrid.ColumnDefinitions.Clear();
         _trayPickerTiles.Clear();
 
         for (int i = 0; i < TrayIconChoices.Length; i++)
         {
-            TrayIconPickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var (id, labelKey, glyph) = TrayIconChoices[i];
 
             var contentStack = new StackPanel
@@ -806,7 +810,7 @@ public sealed partial class MainWindow : Window
             };
 
             Grid.SetColumn(btn, i);
-            TrayIconPickerGrid.Children.Add(btn);
+            pickerGrid.Children.Add(btn);
             _trayPickerTiles.Add(new TrayPickerTileRef
             {
                 Id = id,
@@ -1064,13 +1068,11 @@ public sealed partial class MainWindow : Window
 
         if (_editing)
         {
-            if (AddReminderButton is null) RootGrid.FindName(nameof(AddReminderButton));
-            if (AddReminderText is not null && AddReminderText.Text != state.Labels.NewReminder)
+            if (AddReminderText.Text != state.Labels.NewReminder)
                 AddReminderText.Text = state.Labels.NewReminder;
-            if (AddReminderButton is not null)
-                AddReminderButton.Visibility = Visibility.Visible;
+            AddReminderButton.Visibility = Visibility.Visible;
         }
-        else if (AddReminderButton is not null)
+        else
         {
             AddReminderButton.Visibility = Visibility.Collapsed;
         }
@@ -1078,15 +1080,11 @@ public sealed partial class MainWindow : Window
         bool showEmpty = !_editing && state.Reminders.Count == 0;
         if (showEmpty)
         {
-            if (EmptyStateText is null) RootGrid.FindName(nameof(EmptyStateText));
-            if (EmptyStateText is not null)
-            {
-                if (EmptyStateText.Text != state.Labels.Empty)
-                    EmptyStateText.Text = state.Labels.Empty;
-                EmptyStateText.Visibility = Visibility.Visible;
-            }
+            if (EmptyStateText.Text != state.Labels.Empty)
+                EmptyStateText.Text = state.Labels.Empty;
+            EmptyStateText.Visibility = Visibility.Visible;
         }
-        else if (EmptyStateText is not null)
+        else
         {
             EmptyStateText.Visibility = Visibility.Collapsed;
         }
@@ -1642,23 +1640,23 @@ public sealed partial class MainWindow : Window
 
     private async void StartAtLoginToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_suppressEvents || StartAtLoginToggle is null) return;
-        bool want = StartAtLoginToggle.IsOn;
+        if (_suppressEvents || _settingsView is not { } sv) return;
+        bool want = sv.StartAtLoginToggle.IsOn;
         var st = await StartupManager.SetEnabledAsync(want);
         _startupEnabledCached = st.IsEnabled;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isWindowClosed || StartAtLoginToggle is null) return;
+            if (_isWindowClosed || _settingsView is not { } live) return;
             _suppressEvents = true;
-            StartAtLoginToggle.IsOn = st.IsEnabled;
+            live.StartAtLoginToggle.IsOn = st.IsEnabled;
             _suppressEvents = false;
         });
     }
 
     private void LanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressEvents || LanguageComboBox is null) return;
-        if (LanguageComboBox.SelectedItem is not LanguageComboItem item) return;
+        if (_suppressEvents || _settingsView is not { } sv) return;
+        if (sv.LanguageComboBox.SelectedItem is not LanguageComboItem item) return;
         FlushPendingEdits();
         var (next, _) = CoreBridge.SetLanguage(item.Code);
         if (next is not null)
