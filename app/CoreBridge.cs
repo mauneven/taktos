@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Taktos;
 
@@ -64,6 +65,20 @@ public sealed record TickResultDto(
     [property: JsonPropertyName("due")] List<DueNotificationDto> Due
 );
 
+public sealed record CountdownItemDto(
+    [property: JsonPropertyName("id")] uint Id,
+    [property: JsonPropertyName("remaining_secs")] ulong? RemainingSecs,
+    [property: JsonPropertyName("countdown_text")] string CountdownText
+);
+
+public sealed record FastTickResultDto(
+    [property: JsonPropertyName("status_text")] string StatusText,
+    [property: JsonPropertyName("tray_tooltip")] string TrayTooltip,
+    [property: JsonPropertyName("items")] List<CountdownItemDto> Items,
+    [property: JsonPropertyName("due")] List<DueNotificationDto> Due,
+    [property: JsonPropertyName("needs_full_sync")] bool NeedsFullSync
+);
+
 public sealed record AddReminderResultDto(
     [property: JsonPropertyName("created_id")] uint CreatedId,
     [property: JsonPropertyName("state")] AppStateDto State
@@ -81,6 +96,24 @@ public sealed record FfiEnvelope<T>(
     [property: JsonPropertyName("error")] string? Error
 );
 
+/// Source-generated System.Text.Json metadata: eliminates System.Linq.Expressions & reflection emit at startup.
+[JsonSerializable(typeof(FfiEnvelope<AppStateDto>))]
+[JsonSerializable(typeof(FfiEnvelope<TickResultDto>))]
+[JsonSerializable(typeof(FfiEnvelope<FastTickResultDto>))]
+[JsonSerializable(typeof(FfiEnvelope<AddReminderResultDto>))]
+[JsonSerializable(typeof(FfiEnvelope<List<DueNotificationDto>>))]
+[JsonSerializable(typeof(FfiEnvelope<List<LanguageInfoDto>>))]
+[JsonSerializable(typeof(PersonalizationState))]
+internal sealed partial class TaktosJsonContext : JsonSerializerContext
+{
+}
+
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(PersonalizationState))]
+internal sealed partial class TaktosPrettyJsonContext : JsonSerializerContext
+{
+}
+
 public static class CoreBridge
 {
     private const string DllName = "taktos_core.dll";
@@ -96,6 +129,12 @@ public static class CoreBridge
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr taktos_tick();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr taktos_tick_fast();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern long taktos_next_due_ms();
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr taktos_poll_due();
@@ -130,19 +169,14 @@ public static class CoreBridge
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr taktos_get_languages();
 
-    private static string ConsumeString(IntPtr ptr)
+    /// Zero-copy UTF-8 span deserialization directly from native Rust buffer using source-generated metadata.
+    private static unsafe (T? Data, string? Error) Unwrap<T>(IntPtr ptr, JsonTypeInfo<FfiEnvelope<T>> typeInfo)
     {
-        if (ptr == IntPtr.Zero) return "{}";
-        try { return Marshal.PtrToStringUTF8(ptr) ?? "{}"; }
-        finally { taktos_free_string(ptr); }
-    }
-
-    private static (T? Data, string? Error) Unwrap<T>(IntPtr ptr)
-    {
+        if (ptr == IntPtr.Zero) return (default, "Internal error reading response");
         try
         {
-            var json = ConsumeString(ptr);
-            var env = JsonSerializer.Deserialize<FfiEnvelope<T>>(json);
+            var utf8 = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)ptr);
+            var env = JsonSerializer.Deserialize(utf8, typeInfo);
             if (env is null) return (default, "Internal error reading response");
             return env.Ok ? (env.Data, null) : (default, env.Error ?? "Unknown error");
         }
@@ -150,16 +184,26 @@ public static class CoreBridge
         {
             return (default, ex.Message);
         }
+        finally
+        {
+            taktos_free_string(ptr);
+        }
     }
 
     public static (AppStateDto? Data, string? Error) Init(string systemLocale) =>
-        Unwrap<AppStateDto>(taktos_init(systemLocale));
+        Unwrap(taktos_init(systemLocale), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) GetState() =>
-        Unwrap<AppStateDto>(taktos_get_state());
+        Unwrap(taktos_get_state(), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (TickResultDto? Data, string? Error) Tick() =>
-        Unwrap<TickResultDto>(taktos_tick());
+        Unwrap(taktos_tick(), TaktosJsonContext.Default.FfiEnvelopeTickResultDto);
+
+    public static (FastTickResultDto? Data, string? Error) TickFast() =>
+        Unwrap(taktos_tick_fast(), TaktosJsonContext.Default.FfiEnvelopeFastTickResultDto);
+
+    /// Returns milliseconds until next reminder fires (clamped to [250, 15000]), or -1 if nothing is scheduled.
+    public static long NextDueMs() => taktos_next_due_ms();
 
     /// Zero-allocation fast path for hidden/minimized background polling:
     /// returns null without parsing JSON whenever no reminders are due.
@@ -167,40 +211,40 @@ public static class CoreBridge
     {
         IntPtr ptr = taktos_poll_due();
         if (ptr == IntPtr.Zero) return null;
-        var (data, _) = Unwrap<List<DueNotificationDto>>(ptr);
+        var (data, _) = Unwrap(ptr, TaktosJsonContext.Default.FfiEnvelopeListDueNotificationDto);
         return data;
     }
 
     public static (AppStateDto? Data, string? Error) SetMaster(bool enabled) =>
-        Unwrap<AppStateDto>(taktos_set_master(enabled));
+        Unwrap(taktos_set_master(enabled), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) SetReminderEnabled(uint id, bool enabled) =>
-        Unwrap<AppStateDto>(taktos_set_reminder_enabled(id, enabled));
+        Unwrap(taktos_set_reminder_enabled(id, enabled), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) SetReminderMinutes(uint id, uint minutes) =>
-        Unwrap<AppStateDto>(taktos_set_reminder_minutes(id, minutes));
+        Unwrap(taktos_set_reminder_minutes(id, minutes), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) RenameReminder(uint id, string text) =>
-        Unwrap<AppStateDto>(taktos_rename_reminder(id, text));
+        Unwrap(taktos_rename_reminder(id, text), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AddReminderResultDto? Data, string? Error) AddReminder() =>
-        Unwrap<AddReminderResultDto>(taktos_add_reminder());
+        Unwrap(taktos_add_reminder(), TaktosJsonContext.Default.FfiEnvelopeAddReminderResultDto);
 
     public static (AppStateDto? Data, string? Error) DeleteReminder(uint id) =>
-        Unwrap<AppStateDto>(taktos_delete_reminder(id));
+        Unwrap(taktos_delete_reminder(id), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) Snooze(uint id, uint minutes = 5) =>
-        Unwrap<AppStateDto>(taktos_snooze(id, minutes));
+        Unwrap(taktos_snooze(id, minutes), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) SetLanguage(string code) =>
-        Unwrap<AppStateDto>(taktos_set_language(code));
+        Unwrap(taktos_set_language(code), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static (AppStateDto? Data, string? Error) SetTrayIcon(string style) =>
-        Unwrap<AppStateDto>(taktos_set_tray_icon(style));
+        Unwrap(taktos_set_tray_icon(style), TaktosJsonContext.Default.FfiEnvelopeAppStateDto);
 
     public static List<LanguageInfoDto> GetLanguages()
     {
-        var (data, _) = Unwrap<List<LanguageInfoDto>>(taktos_get_languages());
+        var (data, _) = Unwrap(taktos_get_languages(), TaktosJsonContext.Default.FfiEnvelopeListLanguageInfoDto);
         return data ?? new List<LanguageInfoDto>();
     }
 }

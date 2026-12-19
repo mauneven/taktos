@@ -99,20 +99,30 @@ public sealed class CoreBridgeFfiTests
         Assert.Null(delErr);
         Assert.DoesNotContain(deleted!.Reminders, r => r.Id == createdId);
 
-        // Master pause / resume + tick
+        // Master pause / resume + tick + fast tick + event-driven next_due_ms
         var (paused, pErr) = CoreBridge.SetMaster(false);
         Assert.Null(pErr);
         Assert.False(paused!.Enabled);
         Assert.Equal("Paused", paused.StatusText);
+        Assert.Equal(-1L, CoreBridge.NextDueMs());
 
         var (resumed, rErr) = CoreBridge.SetMaster(true);
         Assert.Null(rErr);
         Assert.True(resumed!.Enabled);
+        long nextDueMs = CoreBridge.NextDueMs();
+        Assert.InRange(nextDueMs, 250L, 15_000L);
 
         var (tick, tErr) = CoreBridge.Tick();
         Assert.Null(tErr);
         Assert.NotNull(tick);
         Assert.True(tick!.State.Enabled);
+
+        var (fastTick, ftErr) = CoreBridge.TickFast();
+        Assert.Null(ftErr);
+        Assert.NotNull(fastTick);
+        Assert.False(fastTick!.NeedsFullSync);
+        Assert.Equal(tick.State.Reminders.Count, fastTick.Items.Count);
+        Assert.False(string.IsNullOrWhiteSpace(fastTick.StatusText));
 
         // Zero-allocation background due poll returns null when nothing is due
         Assert.Null(CoreBridge.PollDue());
@@ -151,5 +161,21 @@ public sealed class CoreBridgeFfiTests
 
         var invalid = new PersonalizationState("unknown", "invalid", "nope", "weird").Normalize();
         Assert.Equal(PersonalizationState.Default, invalid);
+    }
+
+    [Fact]
+    public void SettingsStrings_LazyPerLanguageAndFallbackWork()
+    {
+        Assert.Equal("Settings", SettingsStrings.Get("en-US", "settings"));
+        Assert.Equal("Configuración", SettingsStrings.Get("es-MX", "settings"));
+        Assert.Equal("Configurações", SettingsStrings.Get("pt-BR", "settings"));
+        Assert.Equal("Paramètres", SettingsStrings.Get("fr-FR", "settings"));
+        Assert.Equal("Einstellungen", SettingsStrings.Get("de-DE", "settings"));
+        // Partial language falls back cleanly to English
+        Assert.Equal("Open config.toml", SettingsStrings.Get("fr-FR", "open_config"));
+        // Unlisted language falls back cleanly to English
+        Assert.Equal("Settings", SettingsStrings.Get("ja-JP", "settings"));
+        // Unknown key returns key itself
+        Assert.Equal("nonexistent_key", SettingsStrings.Get("en", "nonexistent_key"));
     }
 }

@@ -74,8 +74,6 @@ public static class AccentPalettes
 
 public static class PersonalizationStore
 {
-    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
-
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Taktos",
@@ -87,8 +85,8 @@ public static class PersonalizationStore
         {
             var file = path ?? DefaultPath;
             if (!File.Exists(file)) return PersonalizationState.Default;
-            var json = File.ReadAllText(file);
-            var parsed = JsonSerializer.Deserialize<PersonalizationState>(json);
+            var utf8 = File.ReadAllBytes(file);
+            var parsed = JsonSerializer.Deserialize(utf8, TaktosJsonContext.Default.PersonalizationState);
             return parsed?.Normalize() ?? PersonalizationState.Default;
         }
         catch
@@ -104,7 +102,8 @@ public static class PersonalizationStore
             var file = path ?? DefaultPath;
             var dir = Path.GetDirectoryName(file);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(file, JsonSerializer.Serialize(state.Normalize(), JsonOpts));
+            var utf8 = JsonSerializer.SerializeToUtf8Bytes(state.Normalize(), TaktosPrettyJsonContext.Default.PersonalizationState);
+            File.WriteAllBytes(file, utf8);
         }
         catch { }
     }

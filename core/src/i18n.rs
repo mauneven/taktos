@@ -99,19 +99,26 @@ pub fn resolve(raw: &str) -> &'static str {
 }
 
 /// Sets the active language catalog. Returns `true` if the active code changed.
+/// Reuses the shared English catalog directly when `code == "en"` to avoid duplicate parsing and RAM.
 pub fn set_language(raw: &str) -> bool {
     let code = resolve(raw);
     {
         let slot = current().read().unwrap_or_else(|e| e.into_inner());
-        if slot.as_ref().is_some_and(|c| c.code == code) {
+        let active = slot.as_ref().map(|c| c.code.as_str()).unwrap_or("en");
+        if active == code {
             return false;
         }
     }
     let mut slot = current().write().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_some_and(|c| c.code == code) {
+    let active = slot.as_ref().map(|c| c.code.as_str()).unwrap_or("en");
+    if active == code {
         return false;
     }
-    *slot = Some(parse(code));
+    *slot = if code == "en" {
+        None
+    } else {
+        Some(parse(code))
+    };
     true
 }
 
@@ -166,11 +173,19 @@ pub const PRESETS: &[(&str, u32, bool)] = &[
 pub const NEW_PRESET: &str = "new";
 
 pub fn preset_name(preset: &str) -> Option<String> {
-    if preset == NEW_PRESET {
-        return Some(tr("new_reminder"));
-    }
-    let key = format!("preset_{preset}");
-    english().strings.contains_key(&key).then(|| tr(&key))
+    let key = match preset {
+        NEW_PRESET => return Some(tr("new_reminder")),
+        "water" => "preset_water",
+        "hands" => "preset_hands",
+        "legs" => "preset_legs",
+        "eyes" => "preset_eyes",
+        "posture" => "preset_posture",
+        _ => {
+            let dyn_key = format!("preset_{preset}");
+            return english().strings.contains_key(&dyn_key).then(|| tr(&dyn_key));
+        }
+    };
+    Some(tr(key))
 }
 
 pub fn native_language_name(code: &str) -> &'static str {

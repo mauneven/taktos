@@ -32,18 +32,7 @@ public sealed class SupporterStore
     public string FormattedPrice => _formattedPrice;
     public event Action<bool>? EntitlementChanged;
 
-    private static bool HasPackageIdentity()
-    {
-        try
-        {
-            _ = Windows.ApplicationModel.Package.Current.Id;
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    private static bool HasPackageIdentity() => StartupManager.IsPackaged();
 
     /// Checks Microsoft Store license silently on startup (no UI, safe when unpackaged).
     public async Task<bool> RefreshEntitlementAsync(IntPtr ownerHwnd)

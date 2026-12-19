@@ -6,8 +6,9 @@
     Title="Taktos">
 
     <Grid x:Name="RootGrid" PreviewKeyDown="RootGrid_PreviewKeyDown">
-        <!-- Optional Supporter Ambient Accent Glow Backdrop -->
+        <!-- Optional Supporter Ambient Accent Glow Backdrop (lazy-loaded only when enabled) -->
         <Grid x:Name="AmbientGlowLayer"
+              x:Load="False"
               IsHitTestVisible="False"
               Visibility="Collapsed" />
 
@@ -128,6 +129,7 @@
                         </Border>
 
                         <TextBlock x:Name="EmptyStateText"
+                                   x:Load="False"
                                    Text=""
                                    Visibility="Collapsed"
                                    FontSize="13.5"
@@ -137,6 +139,7 @@
                                    Margin="16,40" />
 
                         <Button x:Name="AddReminderButton"
+                                x:Load="False"
                                 Visibility="Collapsed"
                                 HorizontalAlignment="Stretch"
                                 Height="40"
@@ -152,8 +155,9 @@
                 </ScrollViewer>
             </Grid>
 
-            <!-- 3. WINDOWS 11 FLUENT SETTINGS VIEW (Language, Tray Icon, Start with Windows, Supporter Customization) -->
+            <!-- 3. WINDOWS 11 FLUENT SETTINGS VIEW (lazy-loaded on first Settings click) -->
             <Grid x:Name="SettingsView"
+                  x:Load="False"
                   Grid.Row="1"
                   Visibility="Collapsed"
                   MaxWidth="560"
@@ -310,7 +314,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="4">
-                                        <TextBlock Text="Taktos 1.0.1" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="Taktos 1.0.2" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                         <TextBlock x:Name="SettingsAboutDesc"
                                                    Text="MIT Licensed · Native Windows 11 WinUI 3 + Rust Core · Zero telemetry."
                                                    FontSize="12"

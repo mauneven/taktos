@@ -1,15 +1,23 @@
 using Microsoft.UI.Xaml;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Taktos;
+
+internal readonly record struct StartupPrefetchResult(
+    AppStateDto? State,
+    string? Error,
+    PersonalizationState Personalization);
 
 public partial class App : Application
 {
     private Mutex? _instanceMutex;
     private MainWindow? _window;
+    internal static Task<StartupPrefetchResult>? StartupPrefetchTask { get; private set; }
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetThreadDesktop(uint dwThreadId);
@@ -124,6 +132,16 @@ public partial class App : Application
 
         try
         {
+            // Overlap Rust core init (DLL load + config.toml + i18n TOML) and personalization.json
+            // on a worker thread in parallel with WinUI 3 MainWindow XAML & HWND creation.
+            string systemLocale = CultureInfo.CurrentUICulture.Name;
+            StartupPrefetchTask = Task.Run(() =>
+            {
+                var (state, err) = CoreBridge.Init(systemLocale);
+                var pers = PersonalizationStore.Load();
+                return new StartupPrefetchResult(state, err, pers);
+            });
+
             _window = new MainWindow(startInBackground);
             if (!startInBackground)
             {

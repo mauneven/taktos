@@ -79,10 +79,15 @@ public sealed partial class MainWindow : Window
     private Timer? _bgPollTimer;
     private int _bgPollBusy;
     private bool _inBackgroundPollMode;
+    private bool _settingsViewLoaded;
     private bool _settingsInitialized;
     private bool _startupToggleLoaded;
+    private bool _startupEnabledCached;
     private bool _cleanedUp;
     private bool _needsUiSyncOnShow;
+    private bool _initialUiPopulated;
+    private bool _tooltipsInitialized;
+    private long _lastTrayTooltipTickMs;
     private bool? _lastEditModeVisualState;
     private string? _lastAppliedTrayIcon;
 
@@ -122,28 +127,61 @@ public sealed partial class MainWindow : Window
         var windowId = Win32Interop.GetWindowIdFromWindow(_hwnd);
         _appWindow = AppWindow.GetFromWindowId(windowId);
 
-        string systemLocale = CultureInfo.CurrentUICulture.Name;
-        var (initial, err) = CoreBridge.Init(systemLocale);
-        _state = initial ?? throw new InvalidOperationException($"Failed to initialize Taktos core: {err}");
-
+        // Configure window geometry & titlebar FIRST while the parallel startup prefetch
+        // (Rust DLL load + config.toml + i18n + personalization.json) runs on a worker thread.
         ConfigureWindowChrome();
-        InitPersonalization();
-        ApplyState(_state, forceRebuild: true);
-        StartTimers();
+
+        StartupPrefetchResult prefetch;
+        var prefetchTask = App.StartupPrefetchTask;
+        if (prefetchTask is not null)
+        {
+            prefetch = prefetchTask.GetAwaiter().GetResult();
+        }
+        else
+        {
+            string systemLocale = CultureInfo.CurrentUICulture.Name;
+            var (initial, err) = CoreBridge.Init(systemLocale);
+            prefetch = new StartupPrefetchResult(initial, err, PersonalizationStore.Load());
+        }
+
+        _state = prefetch.State ?? throw new InvalidOperationException($"Failed to initialize Taktos core: {prefetch.Error}");
 
         if (startInBackground)
         {
+            // Silent tray boot: defer visual tree rows and Mica backdrop until the user opens the window.
+            InitPersonalization(prefetch.Personalization, deferVisuals: true);
+            _needsUiSyncOnShow = true;
+            StartTimers();
             EnsureTrayIconInitialized();
             HideToTray();
         }
+        else
+        {
+            // Build Frame 1 in a single XAML/DWM pass so we allocate only one GPU surface
+            // and keep @1s WorkingSet ultra-lean while still overlapping Rust init via StartupPrefetchTask.
+            _initialUiPopulated = true;
+            InitPersonalization(prefetch.Personalization, deferVisuals: false);
+            ApplyState(_state, forceRebuild: true);
+            StartTimers();
+        }
 
-        // Defer all non-critical COM/Shell/Store/Registry work until after the first frame paints
+        // Defer all non-critical COM/Shell/Store/Registry/Icon/Tooltip work until after the first frame paints
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, OnPostFirstFrameInit);
     }
 
     private void OnPostFirstFrameInit()
     {
         if (_isWindowClosed) return;
+
+        if (_appWindow is not null)
+        {
+            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Taktos.ico");
+            if (File.Exists(iconPath))
+                _appWindow.SetIcon(iconPath);
+        }
+
+        _tooltipsInitialized = true;
+        ApplyHeaderTooltips(_state);
 
         EnsureTrayIconInitialized();
         EnsureToastNotifierInitialized();
@@ -154,12 +192,17 @@ public sealed partial class MainWindow : Window
         }
 
         StartDeferredSupporterVerification();
+        MemoryHelper.SchedulePostStartupTrim(() => _isWindowClosed);
+    }
 
-        _ = Task.Delay(3000).ContinueWith(_ =>
-        {
-            if (!_isWindowClosed)
-                MemoryHelper.TrimMemory(aggressive: true);
-        }, TaskScheduler.Default);
+    private void ApplyHeaderTooltips(AppStateDto state)
+    {
+        string editLabel = _editing ? state.Labels.Done : state.Labels.Edit;
+        ToolTipService.SetToolTip(EditModeButton, editLabel);
+        AutomationProperties.SetName(EditModeButton, editLabel);
+        ToolTipService.SetToolTip(MasterSwitch, state.Labels.Master);
+        AutomationProperties.SetName(MasterSwitch, state.Labels.Master);
+        ToolTipService.SetToolTip(SettingsButton, S("settings"));
     }
 
     private double GetDpiScale()
@@ -181,9 +224,6 @@ public sealed partial class MainWindow : Window
         if (_appWindow is null) return;
 
         _appWindow.Title = "Taktos";
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Taktos.ico");
-        if (File.Exists(iconPath))
-            _appWindow.SetIcon(iconPath);
 
         var target = DipToPx(500, 640);
         var minPx = DipToPx(400, 460);
@@ -314,6 +354,7 @@ public sealed partial class MainWindow : Window
 
     private void PopulateLanguageCombo()
     {
+        if (!_settingsViewLoaded || LanguageComboBox is null) return;
         _suppressEvents = true;
         LanguageComboBox.Items.Clear();
         LanguageComboBox.Items.Add(new LanguageComboItem { Code = "auto", Label = S("language_auto") });
@@ -327,7 +368,7 @@ public sealed partial class MainWindow : Window
 
     private void SelectLanguageInCombo(string configuredCode)
     {
-        if (!_settingsInitialized || LanguageComboBox.Items.Count == 0) return;
+        if (!_settingsInitialized || !_settingsViewLoaded || LanguageComboBox is null || LanguageComboBox.Items.Count == 0) return;
 
         string target = string.IsNullOrWhiteSpace(configuredCode) ? "auto" : configuredCode;
         for (int i = 0; i < LanguageComboBox.Items.Count; i++)
@@ -347,11 +388,12 @@ public sealed partial class MainWindow : Window
     private async Task EnableAutostartFirstRunAsync()
     {
         var st = await StartupManager.SetEnabledAsync(true);
+        _startupEnabledCached = st.IsEnabled;
         _startupToggleLoaded = true;
-        if (_isWindowClosed) return;
+        if (_isWindowClosed || !_settingsViewLoaded) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isWindowClosed) return;
+            if (_isWindowClosed || !_settingsViewLoaded || StartAtLoginToggle is null) return;
             _suppressEvents = true;
             StartAtLoginToggle.IsOn = st.IsEnabled;
             _suppressEvents = false;
@@ -361,11 +403,12 @@ public sealed partial class MainWindow : Window
     private async Task LoadStartupToggleAsync()
     {
         var st = await StartupManager.GetStatusAsync();
+        _startupEnabledCached = st.IsEnabled;
         _startupToggleLoaded = true;
-        if (_isWindowClosed) return;
+        if (_isWindowClosed || !_settingsViewLoaded) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isWindowClosed) return;
+            if (_isWindowClosed || !_settingsViewLoaded || StartAtLoginToggle is null) return;
             _suppressEvents = true;
             StartAtLoginToggle.IsOn = st.IsEnabled;
             _suppressEvents = false;
@@ -398,6 +441,51 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
+    private bool HasActiveReminders()
+    {
+        if (!_state.Enabled) return false;
+        var list = _state.Reminders;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Enabled) return true;
+        }
+        return false;
+    }
+
+    private void SyncTimerActiveState()
+    {
+        if (_isWindowClosed || _tickTimer is null) return;
+
+        if (_inBackgroundPollMode)
+        {
+            _tickTimer.Stop();
+            ScheduleNextBackgroundPoll();
+        }
+        else if (IsWindowVisiblyActive() && HasActiveReminders())
+        {
+            if (!_tickTimer.IsEnabled)
+                _tickTimer.Start();
+        }
+        else
+        {
+            _tickTimer.Stop();
+        }
+    }
+
+    private void ScheduleNextBackgroundPoll()
+    {
+        if (_isWindowClosed || !_inBackgroundPollMode) return;
+        long nextMs = CoreBridge.NextDueMs();
+        if (nextMs < 0)
+        {
+            _bgPollTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        else
+        {
+            _bgPollTimer?.Change(nextMs, Timeout.Infinite);
+        }
+    }
+
     private void UpdateSchedulerTimerMode()
     {
         if (_isWindowClosed) return;
@@ -419,20 +507,17 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            if (_tickTimer is not null && !_tickTimer.IsEnabled)
-                _tickTimer.Start();
+            SyncTimerActiveState();
         }
         else
         {
             _tickTimer?.Stop();
-            if (!_inBackgroundPollMode)
+            bool enteringBackground = !_inBackgroundPollMode;
+            _inBackgroundPollMode = true;
+            ScheduleNextBackgroundPoll();
+            if (enteringBackground && !_isHiddenToTray)
             {
-                _inBackgroundPollMode = true;
-                _bgPollTimer?.Change(2000, 2000);
-                if (!_isHiddenToTray)
-                {
-                    MemoryHelper.TrimMemory(aggressive: false);
-                }
+                MemoryHelper.TrimMemory(aggressive: true);
             }
         }
     }
@@ -446,26 +531,26 @@ public sealed partial class MainWindow : Window
         {
             // Zero-allocation fast path when no reminders are due (returns null without parsing JSON)
             var due = CoreBridge.PollDue();
-            if (due is null || due.Count == 0 || _isWindowClosed)
-                return;
-
-            DispatcherQueue.TryEnqueue(() =>
+            if (due is not null && due.Count > 0 && !_isWindowClosed)
             {
-                if (_isWindowClosed) return;
-                EnsureToastNotifierInitialized();
-                foreach (var item in due)
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    _notifier?.Send(item);
-                }
+                    if (_isWindowClosed) return;
+                    EnsureToastNotifierInitialized();
+                    for (int i = 0; i < due.Count; i++)
+                    {
+                        _notifier?.Send(due[i]);
+                    }
 
-                var (fresh, _) = CoreBridge.GetState();
-                if (fresh is not null)
-                {
-                    _state = fresh;
-                    _tray?.UpdateTooltip(fresh.TrayTooltip);
-                    _needsUiSyncOnShow = true;
-                }
-            });
+                    var (fresh, _) = CoreBridge.GetState();
+                    if (fresh is not null)
+                    {
+                        _state = fresh;
+                        _tray?.UpdateTooltip(fresh.TrayTooltip);
+                        _needsUiSyncOnShow = true;
+                    }
+                });
+            }
         }
         catch (Exception ex)
         {
@@ -474,6 +559,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             Interlocked.Exchange(ref _bgPollBusy, 0);
+            ScheduleNextBackgroundPoll();
         }
     }
 
@@ -485,30 +571,106 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var (tick, _) = CoreBridge.Tick();
-        if (tick is null) return;
+        if (!HasActiveReminders())
+        {
+            _tickTimer?.Stop();
+            return;
+        }
 
-        if (tick.Due.Count > 0)
+        var (fast, _) = CoreBridge.TickFast();
+        if (fast is null) return;
+
+        if (fast.Due.Count > 0)
         {
             EnsureToastNotifierInitialized();
-            foreach (var due in tick.Due)
+            for (int i = 0; i < fast.Due.Count; i++)
             {
-                _notifier?.Send(due);
+                _notifier?.Send(fast.Due[i]);
             }
         }
 
-        ApplyState(tick.State, forceRebuild: false);
+        if (fast.NeedsFullSync || fast.Items.Count != _rows.Count)
+        {
+            var (fresh, _) = CoreBridge.GetState();
+            if (fresh is not null)
+                ApplyState(fresh, forceRebuild: false);
+            return;
+        }
+
+        PatchCountdownFast(fast);
+    }
+
+    private void PatchCountdownFast(FastTickResultDto fast)
+    {
+        // Throttle Shell_NotifyIconW cross-process IPC to explorer.exe while window is visible
+        // (tooltip is always refreshed immediately on state changes and on HideToTray).
+        long nowMs = Environment.TickCount64;
+        if (_tray is not null && nowMs - _lastTrayTooltipTickMs >= 15_000)
+        {
+            _lastTrayTooltipTickMs = nowMs;
+            _tray.UpdateTooltip(fast.TrayTooltip);
+        }
+
+        if (StatusText.Text != fast.StatusText)
+            StatusText.Text = fast.StatusText;
+
+        var items = fast.Items;
+        var reminders = _state.Reminders;
+        bool masterEnabled = _state.Enabled;
+        int count = Math.Min(_rows.Count, Math.Min(items.Count, reminders.Count));
+        for (int i = 0; i < count; i++)
+        {
+            var row = _rows[i];
+            var item = items[i];
+            if (row.Id != item.Id) continue;
+
+            if (row.CountdownText is not null && row.CountdownText.Text != item.CountdownText)
+                row.CountdownText.Text = item.CountdownText;
+
+            if (row.CountdownPill is not null)
+            {
+                var nextVis = string.IsNullOrEmpty(item.CountdownText) ? Visibility.Collapsed : Visibility.Visible;
+                if (row.CountdownPill.Visibility != nextVis)
+                    row.CountdownPill.Visibility = nextVis;
+            }
+
+            if (row.IntervalProgress is not null)
+            {
+                var r = reminders[i];
+                row.IntervalProgress.Value = ComputeProgressFraction(r.Enabled, r.Minutes, item.RemainingSecs, masterEnabled);
+            }
+        }
     }
 
     // ------------------------------------------------------------ Navigation (Reminders <-> Settings)
 
+    private void EnsureSettingsViewLoaded()
+    {
+        if (_settingsViewLoaded) return;
+        RootGrid.FindName(nameof(SettingsView));
+        _settingsViewLoaded = true;
+        ApplySettingsCardSurfaces();
+        if (StartAtLoginToggle is not null)
+            ApplyAccentToLiveControl(StartAtLoginToggle);
+    }
+
     private void EnsureSettingsInitialized()
     {
+        EnsureSettingsViewLoaded();
         if (_settingsInitialized) return;
         _settingsInitialized = true;
         PopulateLanguageCombo();
         RefreshSettingsTextsAndPickers();
-        if (!_startupToggleLoaded)
+        if (_startupToggleLoaded)
+        {
+            if (StartAtLoginToggle is not null)
+            {
+                _suppressEvents = true;
+                StartAtLoginToggle.IsOn = _startupEnabledCached;
+                _suppressEvents = false;
+            }
+        }
+        else
         {
             _ = LoadStartupToggleAsync();
         }
@@ -520,7 +682,8 @@ public sealed partial class MainWindow : Window
         _showingSettings = true;
         EnsureSettingsInitialized();
         RemindersView.Visibility = Visibility.Collapsed;
-        SettingsView.Visibility = Visibility.Visible;
+        if (SettingsView is not null)
+            SettingsView.Visibility = Visibility.Visible;
         UpdateTrayIconPickerVisuals();
         SelectLanguageInCombo(_state.ConfiguredLanguage);
     }
@@ -528,13 +691,14 @@ public sealed partial class MainWindow : Window
     private void CloseSettingsView()
     {
         _showingSettings = false;
-        SettingsView.Visibility = Visibility.Collapsed;
+        if (SettingsView is not null)
+            SettingsView.Visibility = Visibility.Collapsed;
         RemindersView.Visibility = Visibility.Visible;
     }
 
     private void RefreshSettingsTextsAndPickers()
     {
-        if (!_settingsInitialized || _isWindowClosed) return;
+        if (!_settingsInitialized || !_settingsViewLoaded || _isWindowClosed) return;
         SettingsTitleText.Text = S("settings");
         ToolTipService.SetToolTip(SettingsBackButton, S("back"));
         ToolTipService.SetToolTip(SettingsButton, S("settings"));
@@ -660,10 +824,8 @@ public sealed partial class MainWindow : Window
         if (_isWindowClosed || _trayPickerTiles.Count == 0) return;
 
         string activeStyle = string.IsNullOrWhiteSpace(_state.TrayIcon) ? "app" : _state.TrayIcon;
-        bool isDark = IsDarkTheme;
-        var accent = _cachedAccentColor;
-        var accentBrush = _cachedAccentBrush ?? new SolidColorBrush(accent);
-        var accentBg = new SolidColorBrush(Color.FromArgb(isDark ? (byte)36 : (byte)22, accent.R, accent.G, accent.B));
+        var accentBrush = _cachedAccentBrush ?? GetAccentBrush();
+        var accentBg = _cachedTrayAccentBgBrush ?? SubtleFillBrush;
         var ctrlFill = ControlFillBrush;
         var ctrlStroke = ControlStrokeBrush;
         var textPrimary = TextPrimaryBrush;
@@ -698,6 +860,12 @@ public sealed partial class MainWindow : Window
     private void ShowFromTray()
     {
         _isHiddenToTray = false;
+        if (!_initialUiPopulated)
+        {
+            _initialUiPopulated = true;
+            ApplyAllPersonalizationVisuals();
+            ApplyState(_state, forceRebuild: true);
+        }
         _appWindow?.Show();
         if (_hwnd != IntPtr.Zero)
         {
@@ -714,6 +882,16 @@ public sealed partial class MainWindow : Window
     {
         FlushPendingEdits();
         EnsureTrayIconInitialized();
+        if (_initialUiPopulated)
+        {
+            var (fresh, _) = CoreBridge.GetState();
+            if (fresh is not null)
+            {
+                _state = fresh;
+                _tray?.UpdateTooltip(fresh.TrayTooltip);
+                _lastTrayTooltipTickMs = Environment.TickCount64;
+            }
+        }
         _isHiddenToTray = true;
         _appWindow?.Hide();
         UpdateSchedulerTimerMode();
@@ -804,8 +982,20 @@ public sealed partial class MainWindow : Window
 
     private string ComputeStructureSignature(AppStateDto state)
     {
-        var ids = string.Join(",", state.Reminders.Select(r => r.Id));
-        return $"{_editing}|{state.EffectiveLanguage}|{_personalization.CardStyle}|{_personalization.ShowProgressBar}|{_personalization.ThemeMode}|{_personalization.AccentPreset}|{IsDarkTheme}|{ids}";
+        var sb = new System.Text.StringBuilder(96);
+        sb.Append(_editing ? '1' : '0').Append('|')
+          .Append(state.EffectiveLanguage).Append('|')
+          .Append(_personalization.CardStyle).Append('|')
+          .Append(_personalization.ShowProgressBar ? '1' : '0').Append('|')
+          .Append(_personalization.ThemeMode).Append('|')
+          .Append(_personalization.AccentPreset).Append('|')
+          .Append(IsDarkTheme ? '1' : '0').Append('|');
+        for (int i = 0; i < state.Reminders.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append(state.Reminders[i].Id);
+        }
+        return sb.ToString();
     }
 
     private void UpdateEditModeButtonVisual()
@@ -816,16 +1006,16 @@ public sealed partial class MainWindow : Window
 
         if (_editing)
         {
-            var accentBrush = _cachedAccentBrush ?? new SolidColorBrush(GetReadableAccentColor(forDarkTheme: IsDarkTheme));
+            var accentBrush = _cachedAccentBrush ?? GetAccentBrush();
             EditModeButton.Background = accentBrush;
             EditModeButton.BorderBrush = accentBrush;
             EditModeButton.BorderThickness = new Thickness(1);
-            EditModeIcon.Foreground = _cachedAccentFgBrush ?? new SolidColorBrush(GetContrastForegroundColor(_cachedAccentColor));
+            EditModeIcon.Foreground = _cachedAccentFgBrush ?? TextPrimaryBrush;
         }
         else
         {
-            EditModeButton.Background = _brushTransparent;
-            EditModeButton.BorderBrush = _brushTransparent;
+            EditModeButton.Background = BrushTransparent;
+            EditModeButton.BorderBrush = BrushTransparent;
             EditModeButton.BorderThickness = new Thickness(0);
             EditModeIcon.Foreground = TextPrimaryBrush;
         }
@@ -835,7 +1025,11 @@ public sealed partial class MainWindow : Window
     {
         bool langChanged = !string.Equals(_state.EffectiveLanguage, state.EffectiveLanguage, StringComparison.OrdinalIgnoreCase);
         _state = state;
-        _tray?.UpdateTooltip(state.TrayTooltip);
+        if (_tray is not null)
+        {
+            _tray.UpdateTooltip(state.TrayTooltip);
+            _lastTrayTooltipTickMs = Environment.TickCount64;
+        }
         if (!string.Equals(_lastAppliedTrayIcon, state.TrayIcon, StringComparison.OrdinalIgnoreCase))
         {
             _lastAppliedTrayIcon = state.TrayIcon;
@@ -845,6 +1039,7 @@ public sealed partial class MainWindow : Window
         if (_isHiddenToTray && !forceRebuild)
         {
             _needsUiSyncOnShow = true;
+            SyncTimerActiveState();
             return;
         }
 
@@ -860,26 +1055,41 @@ public sealed partial class MainWindow : Window
         if (EditModeIcon.Glyph != editGlyph)
             EditModeIcon.Glyph = editGlyph;
 
-        if (forceRebuild || langChanged || _lastEditModeVisualState != _editing)
+        if (_tooltipsInitialized && (forceRebuild || langChanged || _lastEditModeVisualState != _editing))
         {
-            string editLabel = _editing ? state.Labels.Done : state.Labels.Edit;
-            ToolTipService.SetToolTip(EditModeButton, editLabel);
-            AutomationProperties.SetName(EditModeButton, editLabel);
-            ToolTipService.SetToolTip(MasterSwitch, state.Labels.Master);
-            AutomationProperties.SetName(MasterSwitch, state.Labels.Master);
-            ToolTipService.SetToolTip(SettingsButton, S("settings"));
+            ApplyHeaderTooltips(state);
         }
 
         UpdateEditModeButtonVisual();
 
-        if (AddReminderText.Text != state.Labels.NewReminder)
-            AddReminderText.Text = state.Labels.NewReminder;
-        AddReminderButton.Visibility = _editing ? Visibility.Visible : Visibility.Collapsed;
-        if (EmptyStateText.Text != state.Labels.Empty)
-            EmptyStateText.Text = state.Labels.Empty;
-        EmptyStateText.Visibility = (!_editing && state.Reminders.Count == 0)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        if (_editing)
+        {
+            if (AddReminderButton is null) RootGrid.FindName(nameof(AddReminderButton));
+            if (AddReminderText is not null && AddReminderText.Text != state.Labels.NewReminder)
+                AddReminderText.Text = state.Labels.NewReminder;
+            if (AddReminderButton is not null)
+                AddReminderButton.Visibility = Visibility.Visible;
+        }
+        else if (AddReminderButton is not null)
+        {
+            AddReminderButton.Visibility = Visibility.Collapsed;
+        }
+
+        bool showEmpty = !_editing && state.Reminders.Count == 0;
+        if (showEmpty)
+        {
+            if (EmptyStateText is null) RootGrid.FindName(nameof(EmptyStateText));
+            if (EmptyStateText is not null)
+            {
+                if (EmptyStateText.Text != state.Labels.Empty)
+                    EmptyStateText.Text = state.Labels.Empty;
+                EmptyStateText.Visibility = Visibility.Visible;
+            }
+        }
+        else if (EmptyStateText is not null)
+        {
+            EmptyStateText.Visibility = Visibility.Collapsed;
+        }
 
         _suppressEvents = true;
         if (MasterSwitch.IsOn != state.Enabled)
@@ -905,6 +1115,8 @@ public sealed partial class MainWindow : Window
         {
             PatchRowsInPlace(state);
         }
+
+        SyncTimerActiveState();
     }
 
     private (Brush CardBg, Brush CardHoverBg, Brush CardBorder) GetRowSurfaceBrushes()
@@ -916,16 +1128,16 @@ public sealed partial class MainWindow : Window
         if (style == "compact")
         {
             return (
-                _brushTransparent,
-                oled ? _brushOledCardHover : SubtleFillBrush,
-                _brushTransparent);
+                BrushTransparent,
+                oled ? BrushOledCardHover : SubtleFillBrush,
+                BrushTransparent);
         }
 
         if (style == "glass")
         {
             return dark
-                ? (_brushDarkGlassCard, _brushDarkGlassHover, _brushDarkGlassBorder)
-                : (_brushLightGlassCard, _brushLightGlassHover, _brushLightGlassBorder);
+                ? (BrushDarkGlassCard, BrushDarkGlassHover, BrushDarkGlassBorder)
+                : (BrushLightGlassCard, BrushLightGlassHover, BrushLightGlassBorder);
         }
 
         return (CardDefaultBrush, CardHoverBrush, CardBorderBrush);
@@ -938,7 +1150,7 @@ public sealed partial class MainWindow : Window
             text.Foreground = _cachedAccentBrush ?? GetAccentBrush();
             text.FontWeight = FontWeights.SemiBold;
             pill.Background = _cachedAccentPillBgBrush ?? SubtleFillBrush;
-            pill.BorderBrush = _cachedAccentPillBorderBrush ?? _brushTransparent;
+            pill.BorderBrush = _cachedAccentPillBorderBrush ?? BrushTransparent;
             pill.BorderThickness = new Thickness(1);
         }
         else
@@ -946,7 +1158,7 @@ public sealed partial class MainWindow : Window
             text.Foreground = TextSecondaryBrush;
             text.FontWeight = FontWeights.Normal;
             pill.Background = SubtleFillBrush;
-            pill.BorderBrush = _brushTransparent;
+            pill.BorderBrush = BrushTransparent;
             pill.BorderThickness = new Thickness(0);
         }
     }
@@ -969,8 +1181,8 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            CompactGroupContainer.Background = _brushTransparent;
-            CompactGroupContainer.BorderBrush = _brushTransparent;
+            CompactGroupContainer.Background = BrushTransparent;
+            CompactGroupContainer.BorderBrush = BrushTransparent;
             CompactGroupContainer.BorderThickness = new Thickness(0);
             ReminderListPanel.Spacing = 10;
         }
@@ -997,14 +1209,17 @@ public sealed partial class MainWindow : Window
         _cursor = _rows.Count == 0 ? 0 : Math.Clamp(_cursor, 0, _rows.Count - 1);
     }
 
-    private static double ComputeProgressFraction(ReminderStateDto r, bool masterEnabled)
+    private static double ComputeProgressFraction(bool reminderEnabled, uint minutes, ulong? remainingSecs, bool masterEnabled)
     {
-        if (!masterEnabled || !r.Enabled || !r.RemainingSecs.HasValue || r.Minutes == 0)
+        if (!masterEnabled || !reminderEnabled || !remainingSecs.HasValue || minutes == 0)
             return 0.0;
-        double total = r.Minutes * 60.0;
-        double elapsed = Math.Clamp(total - r.RemainingSecs.Value, 0.0, total);
+        double total = minutes * 60.0;
+        double elapsed = Math.Clamp(total - remainingSecs.Value, 0.0, total);
         return (elapsed / total) * 100.0;
     }
+
+    private static double ComputeProgressFraction(ReminderStateDto r, bool masterEnabled) =>
+        ComputeProgressFraction(r.Enabled, r.Minutes, r.RemainingSecs, masterEnabled);
 
     private void PatchRowsInPlace(AppStateDto state)
     {
@@ -1131,7 +1346,7 @@ public sealed partial class MainWindow : Window
                 Height = 32,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(6),
-                Background = _brushTransparent,
+                Background = BrushTransparent,
                 BorderThickness = new Thickness(0),
                 Content = new FontIcon
                 {
@@ -1172,6 +1387,8 @@ public sealed partial class MainWindow : Window
             {
                 Text = r.CountdownText,
                 FontSize = 12,
+                MinWidth = 38,
+                TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Typography.SetNumeralAlignment(countdownText, FontNumeralAlignment.Tabular);
@@ -1389,9 +1606,15 @@ public sealed partial class MainWindow : Window
     {
         if (_cursor < 0 || _cursor >= _rows.Count) return;
         var row = _rows[_cursor];
-        var current = _state.Reminders.FirstOrDefault(r => r.Id == row.Id);
-        if (current is not null)
-            SetReminderEnabled(row.Id, !current.Enabled);
+        var list = _state.Reminders;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Id == row.Id)
+            {
+                SetReminderEnabled(row.Id, !list[i].Enabled);
+                return;
+            }
+        }
     }
 
     private void AdjustCursorRow(int delta)
@@ -1419,11 +1642,13 @@ public sealed partial class MainWindow : Window
 
     private async void StartAtLoginToggle_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_suppressEvents) return;
+        if (_suppressEvents || StartAtLoginToggle is null) return;
         bool want = StartAtLoginToggle.IsOn;
         var st = await StartupManager.SetEnabledAsync(want);
+        _startupEnabledCached = st.IsEnabled;
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isWindowClosed || StartAtLoginToggle is null) return;
             _suppressEvents = true;
             StartAtLoginToggle.IsOn = st.IsEnabled;
             _suppressEvents = false;
@@ -1432,7 +1657,7 @@ public sealed partial class MainWindow : Window
 
     private void LanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressEvents) return;
+        if (_suppressEvents || LanguageComboBox is null) return;
         if (LanguageComboBox.SelectedItem is not LanguageComboItem item) return;
         FlushPendingEdits();
         var (next, _) = CoreBridge.SetLanguage(item.Code);

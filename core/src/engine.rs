@@ -78,15 +78,56 @@ pub struct TickResultDto {
 }
 
 #[derive(Serialize, Clone, Debug)]
+pub struct CountdownItemDto {
+    pub id: u32,
+    pub remaining_secs: Option<u64>,
+    pub countdown_text: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct FastTickResultDto {
+    pub status_text: String,
+    pub tray_tooltip: String,
+    pub items: Vec<CountdownItemDto>,
+    pub due: Vec<DueNotificationDto>,
+    pub needs_full_sync: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
 pub struct AddReminderResultDto {
     pub created_id: u32,
     pub state: AppStateDto,
 }
 
 const CONFIG_RELOAD_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+const MAX_BACKGROUND_SLEEP_MS: i64 = 15_000;
+const MIN_BACKGROUND_SLEEP_MS: i64 = 250;
 
 fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn build_ui_labels() -> UiLabelsDto {
+    UiLabelsDto {
+        edit: i18n::tr("edit"),
+        done: i18n::tr("done"),
+        master: i18n::tr("master"),
+        new_reminder: i18n::tr("new_reminder"),
+        delete: i18n::tr("delete"),
+        name_placeholder: i18n::tr("name_placeholder"),
+        off: i18n::tr("off"),
+        paused: i18n::tr("paused"),
+        nothing_scheduled: i18n::tr("nothing_scheduled"),
+        empty: i18n::tr("empty"),
+        start_at_login: i18n::tr("start_at_login"),
+        hint_normal: i18n::tr("hint_normal"),
+        hint_editing: i18n::tr("hint_editing"),
+        snooze: i18n::tr("snooze"),
+        tray_open: i18n::tr("tray_open"),
+        tray_turn_on: i18n::tr("tray_turn_on"),
+        tray_turn_off: i18n::tr("tray_turn_off"),
+        tray_quit: i18n::tr("tray_quit"),
+    }
 }
 
 pub struct TaktosEngine {
@@ -97,6 +138,8 @@ pub struct TaktosEngine {
     last_config_check: Option<SystemTime>,
     system_locale: String,
     is_first_run: bool,
+    cached_labels_lang: String,
+    cached_labels: UiLabelsDto,
 }
 
 impl TaktosEngine {
@@ -126,6 +169,8 @@ impl TaktosEngine {
         let _ = scheduler.tick(&config, now);
 
         let config_mtime = file_mtime(&config_path);
+        let cached_labels_lang = i18n::code();
+        let cached_labels = build_ui_labels();
 
         Self {
             config,
@@ -135,6 +180,8 @@ impl TaktosEngine {
             last_config_check: Some(now),
             system_locale: locale,
             is_first_run,
+            cached_labels_lang,
+            cached_labels,
         }
     }
 
@@ -145,6 +192,15 @@ impl TaktosEngine {
             .as_deref()
             .unwrap_or(&self.system_locale);
         i18n::set_language(wanted);
+    }
+
+    fn refresh_cached_labels(&mut self) {
+        self.apply_effective_language();
+        let code = i18n::code();
+        if self.cached_labels_lang != code {
+            self.cached_labels = build_ui_labels();
+            self.cached_labels_lang = code;
+        }
     }
 
     fn persist(&mut self) {
@@ -159,29 +215,57 @@ impl TaktosEngine {
     }
 
     /// Reloads `config.toml` if the user hand-edited it on disk (throttled to avoid per-second stat syscalls).
-    fn reload_if_modified_externally(&mut self, now: SystemTime) {
+    /// Returns `true` if the configuration changed.
+    fn reload_if_modified_externally(&mut self, now: SystemTime) -> bool {
         if let Some(last) = self.last_config_check {
             if let Ok(elapsed) = now.duration_since(last) {
                 if elapsed < CONFIG_RELOAD_CHECK_INTERVAL {
-                    return;
+                    return false;
                 }
             }
         }
         self.last_config_check = Some(now);
         let current_mtime = file_mtime(&self.config_path);
         if current_mtime == self.config_mtime {
-            return;
+            return false;
         }
         self.config_mtime = current_mtime;
         let new_cfg = match Config::load_from(&self.config_path) {
             config::Loaded::FirstRun(cfg) | config::Loaded::Existing(cfg) => cfg,
         };
         if new_cfg == self.config {
-            return;
+            return false;
         }
         self.scheduler.apply(&self.config, &new_cfg, now);
         self.config = new_cfg;
-        self.apply_effective_language();
+        self.refresh_cached_labels();
+        true
+    }
+
+    pub fn refresh_snapshot(&mut self) -> AppStateDto {
+        let now = SystemTime::now();
+        self.reload_if_modified_externally(now);
+        self.snapshot_at(now)
+    }
+
+    fn compute_status_text(&self, now: SystemTime) -> String {
+        if !self.config.enabled {
+            i18n::tr("paused")
+        } else if let Some((id, left)) = self.scheduler.next(&self.config, now) {
+            let name = self
+                .config
+                .reminders
+                .iter()
+                .find(|r| r.id == id)
+                .map(Reminder::display_name)
+                .unwrap_or_default();
+            i18n::trf(
+                "next",
+                &[("name", &name), ("time", &scheduler::clock(left))],
+            )
+        } else {
+            i18n::tr("nothing_scheduled")
+        }
     }
 
     pub fn snapshot(&self) -> AppStateDto {
@@ -190,6 +274,13 @@ impl TaktosEngine {
 
     pub fn snapshot_at(&self, now: SystemTime) -> AppStateDto {
         self.apply_effective_language();
+
+        let effective_language = i18n::code();
+        let labels = if self.cached_labels_lang == effective_language {
+            self.cached_labels.clone()
+        } else {
+            build_ui_labels()
+        };
 
         let reminders: Vec<ReminderStateDto> = self
             .config
@@ -200,7 +291,7 @@ impl TaktosEngine {
                 let countdown_text = if !self.config.enabled {
                     String::new()
                 } else if !r.enabled {
-                    i18n::tr("off")
+                    labels.off.clone()
                 } else {
                     remaining.map(scheduler::clock).unwrap_or_default()
                 };
@@ -218,24 +309,7 @@ impl TaktosEngine {
             })
             .collect();
 
-        let status_text = if !self.config.enabled {
-            i18n::tr("paused")
-        } else if let Some((id, left)) = self.scheduler.next(&self.config, now) {
-            let name = self
-                .config
-                .reminders
-                .iter()
-                .find(|r| r.id == id)
-                .map(Reminder::display_name)
-                .unwrap_or_default();
-            i18n::trf(
-                "next",
-                &[("name", &name), ("time", &scheduler::clock(left))],
-            )
-        } else {
-            i18n::tr("nothing_scheduled")
-        };
-
+        let status_text = self.compute_status_text(now);
         let tray_tooltip = format!("Taktos — {status_text}");
 
         AppStateDto {
@@ -246,36 +320,17 @@ impl TaktosEngine {
                 .language
                 .clone()
                 .unwrap_or_else(|| "auto".to_string()),
-            effective_language: i18n::code(),
+            is_rtl: i18n::is_rtl_code(&effective_language),
+            effective_language,
             tray_icon: self
                 .config
                 .tray_icon
                 .clone()
                 .unwrap_or_else(|| "app".to_string()),
-            is_rtl: i18n::rtl(),
             status_text,
             tray_tooltip,
             config_path: self.config_path.display().to_string(),
-            labels: UiLabelsDto {
-                edit: i18n::tr("edit"),
-                done: i18n::tr("done"),
-                master: i18n::tr("master"),
-                new_reminder: i18n::tr("new_reminder"),
-                delete: i18n::tr("delete"),
-                name_placeholder: i18n::tr("name_placeholder"),
-                off: i18n::tr("off"),
-                paused: i18n::tr("paused"),
-                nothing_scheduled: i18n::tr("nothing_scheduled"),
-                empty: i18n::tr("empty"),
-                start_at_login: i18n::tr("start_at_login"),
-                hint_normal: i18n::tr("hint_normal"),
-                hint_editing: i18n::tr("hint_editing"),
-                snooze: i18n::tr("snooze"),
-                tray_open: i18n::tr("tray_open"),
-                tray_turn_on: i18n::tr("tray_turn_on"),
-                tray_turn_off: i18n::tr("tray_turn_off"),
-                tray_quit: i18n::tr("tray_quit"),
-            },
+            labels,
             reminders,
         }
     }
@@ -330,6 +385,72 @@ impl TaktosEngine {
         TickResultDto {
             state: self.snapshot_at(now),
             due,
+        }
+    }
+
+    /// Lightweight per-second tick for visible UI countdown patching:
+    /// avoids serializing all 18 UI labels, config path, display names, and minutes strings.
+    pub fn tick_fast(&mut self) -> FastTickResultDto {
+        self.tick_fast_at(SystemTime::now())
+    }
+
+    pub fn tick_fast_at(&mut self, now: SystemTime) -> FastTickResultDto {
+        let reloaded = self.reload_if_modified_externally(now);
+        let due_ids = self.scheduler.tick(&self.config, now);
+        let due = self.build_due_notifications(due_ids);
+        self.apply_effective_language();
+
+        let off_label = if self.cached_labels_lang == i18n::code() {
+            self.cached_labels.off.clone()
+        } else {
+            i18n::tr("off")
+        };
+
+        let mut items = Vec::with_capacity(self.config.reminders.len());
+        for r in &self.config.reminders {
+            let remaining = self.scheduler.remaining(r.id, now);
+            let countdown_text = if !self.config.enabled {
+                String::new()
+            } else if !r.enabled {
+                off_label.clone()
+            } else {
+                remaining.map(scheduler::clock).unwrap_or_default()
+            };
+            items.push(CountdownItemDto {
+                id: r.id,
+                remaining_secs: remaining.map(|d| d.as_secs()),
+                countdown_text,
+            });
+        }
+
+        let status_text = self.compute_status_text(now);
+        let tray_tooltip = format!("Taktos — {status_text}");
+
+        FastTickResultDto {
+            status_text,
+            tray_tooltip,
+            items,
+            due,
+            needs_full_sync: reloaded,
+        }
+    }
+
+    /// Event-driven sleep duration (ms) for hidden/minimized background timer.
+    /// Returns -1 when paused or no reminders are enabled (zero background wakeups).
+    pub fn next_due_ms(&self) -> i64 {
+        self.next_due_ms_at(SystemTime::now())
+    }
+
+    pub fn next_due_ms_at(&self, now: SystemTime) -> i64 {
+        if !self.config.enabled {
+            return -1;
+        }
+        match self.scheduler.next(&self.config, now) {
+            None => -1,
+            Some((_, left)) => {
+                let raw = left.as_millis().min(MAX_BACKGROUND_SLEEP_MS as u128) as i64;
+                raw.clamp(MIN_BACKGROUND_SLEEP_MS, MAX_BACKGROUND_SLEEP_MS)
+            }
         }
     }
 
@@ -444,7 +565,7 @@ impl TaktosEngine {
             self.config.language = next;
             self.persist();
         }
-        self.apply_effective_language();
+        self.refresh_cached_labels();
         self.snapshot()
     }
 
@@ -530,8 +651,18 @@ mod tests {
         assert!(!off.enabled);
         assert_eq!(off.status_text, "En pausa");
 
-        // poll_due returns empty immediately when paused
+        // poll_due returns empty immediately when paused, and next_due_ms returns -1 (zero wakeups)
         assert!(eng.poll_due().is_empty());
+        assert_eq!(eng.next_due_ms(), -1);
+
+        // Resume and verify fast tick + positive next_due_ms
+        let on = eng.set_master(true);
+        assert!(on.enabled);
+        let next_ms = eng.next_due_ms();
+        assert!((250..=15_000).contains(&next_ms));
+        let fast = eng.tick_fast();
+        assert!(!fast.needs_full_sync);
+        assert_eq!(fast.items.len(), 5);
 
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

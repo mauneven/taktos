@@ -30,6 +30,9 @@ public sealed partial class MainWindow
     private SolidColorBrush? _cachedAccentFgBrush;
     private SolidColorBrush? _cachedAccentPillBgBrush;
     private SolidColorBrush? _cachedAccentPillBorderBrush;
+    private SolidColorBrush? _cachedTrayAccentBgBrush;
+    private SolidColorBrush? _cachedBannerBgBrush;
+    private SolidColorBrush? _cachedBannerBorderBrush;
     private Color _cachedAccentColor = Color.FromArgb(255, 0, 120, 212);
 
     private string _appliedBackdropKey = "none";
@@ -43,56 +46,67 @@ public sealed partial class MainWindow
     private bool _personalizationPreviewActive;
     private bool _dialogOpen;
 
-    private readonly SolidColorBrush _brushTransparent = new(Colors.Transparent);
-    private readonly SolidColorBrush _brushOledBlack = new(Colors.Black);
-    private readonly SolidColorBrush _brushOledCard = new(Color.FromArgb(255, 14, 15, 19));
-    private readonly SolidColorBrush _brushOledCardHover = new(Color.FromArgb(255, 22, 24, 30));
-    private readonly SolidColorBrush _brushOledBorder = new(Color.FromArgb(34, 255, 255, 255));
-    private readonly SolidColorBrush _brushOledControlFill = new(Color.FromArgb(255, 21, 23, 29));
-    private readonly SolidColorBrush _brushOledControlStroke = new(Color.FromArgb(36, 255, 255, 255));
-    private readonly SolidColorBrush _brushOledDivider = new(Color.FromArgb(30, 255, 255, 255));
+    // Lazy-allocated theme brushes: only the ~6-8 brushes used by the active theme are ever instantiated.
+    private SolidColorBrush? _brushTransparent;
+    private SolidColorBrush? _brushOledBlack;
+    private SolidColorBrush? _brushOledCard;
+    private SolidColorBrush? _brushOledCardHover;
+    private SolidColorBrush? _brushOledBorder;
+    private SolidColorBrush? _brushOledControlFill;
+    private SolidColorBrush? _brushOledControlStroke;
+    private SolidColorBrush? _brushOledDivider;
 
-    private readonly SolidColorBrush _brushDarkCard = new(Color.FromArgb(18, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkCardHover = new(Color.FromArgb(28, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkBorder = new(Color.FromArgb(24, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkControlFill = new(Color.FromArgb(18, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkControlStroke = new(Color.FromArgb(27, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkDivider = new(Color.FromArgb(24, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkSubtleFill = new(Color.FromArgb(18, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkGlassCard = new(Color.FromArgb(24, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkGlassHover = new(Color.FromArgb(38, 255, 255, 255));
-    private readonly SolidColorBrush _brushDarkGlassBorder = new(Color.FromArgb(40, 255, 255, 255));
+    private SolidColorBrush? _brushDarkCard;
+    private SolidColorBrush? _brushDarkCardHover;
+    private SolidColorBrush? _brushDarkBorder;
+    private SolidColorBrush? _brushDarkControlFill;
+    private SolidColorBrush? _brushDarkControlStroke;
+    private SolidColorBrush? _brushDarkDivider;
+    private SolidColorBrush? _brushDarkSubtleFill;
+    private SolidColorBrush? _brushDarkGlassCard;
+    private SolidColorBrush? _brushDarkGlassHover;
+    private SolidColorBrush? _brushDarkGlassBorder;
 
-    private readonly SolidColorBrush _brushLightCard = new(Color.FromArgb(235, 255, 255, 255));
-    private readonly SolidColorBrush _brushLightCardHover = new(Color.FromArgb(248, 255, 255, 255));
-    private readonly SolidColorBrush _brushLightBorder = new(Color.FromArgb(20, 0, 0, 0));
-    private readonly SolidColorBrush _brushLightControlFill = new(Color.FromArgb(224, 247, 247, 251));
-    private readonly SolidColorBrush _brushLightControlStroke = new(Color.FromArgb(24, 0, 0, 0));
-    private readonly SolidColorBrush _brushLightDivider = new(Color.FromArgb(20, 0, 0, 0));
-    private readonly SolidColorBrush _brushLightSubtleFill = new(Color.FromArgb(12, 0, 0, 0));
-    private readonly SolidColorBrush _brushLightGlassCard = new(Color.FromArgb(184, 255, 255, 255));
-    private readonly SolidColorBrush _brushLightGlassHover = new(Color.FromArgb(224, 255, 255, 255));
-    private readonly SolidColorBrush _brushLightGlassBorder = new(Color.FromArgb(30, 0, 0, 0));
+    private SolidColorBrush? _brushLightCard;
+    private SolidColorBrush? _brushLightCardHover;
+    private SolidColorBrush? _brushLightBorder;
+    private SolidColorBrush? _brushLightControlFill;
+    private SolidColorBrush? _brushLightControlStroke;
+    private SolidColorBrush? _brushLightDivider;
+    private SolidColorBrush? _brushLightSubtleFill;
+    private SolidColorBrush? _brushLightGlassCard;
+    private SolidColorBrush? _brushLightGlassHover;
+    private SolidColorBrush? _brushLightGlassBorder;
 
-    private readonly SolidColorBrush _brushSolidDark = new(Color.FromArgb(255, 24, 25, 30));
-    private readonly SolidColorBrush _brushSolidLight = new(Color.FromArgb(255, 244, 243, 248));
+    private SolidColorBrush? _brushSolidDark;
+    private SolidColorBrush? _brushSolidLight;
 
-    private readonly SolidColorBrush _brushTextPrimaryDark = new(Color.FromArgb(245, 255, 255, 255));
-    private readonly SolidColorBrush _brushTextSecondaryDark = new(Color.FromArgb(197, 255, 255, 255));
-    private readonly SolidColorBrush _brushTextTertiaryDark = new(Color.FromArgb(139, 255, 255, 255));
-    private readonly SolidColorBrush _brushTextDisabledDark = new(Color.FromArgb(93, 255, 255, 255));
+    private SolidColorBrush? _brushTextPrimaryDark;
+    private SolidColorBrush? _brushTextSecondaryDark;
+    private SolidColorBrush? _brushTextTertiaryDark;
+    private SolidColorBrush? _brushTextDisabledDark;
 
-    private readonly SolidColorBrush _brushTextPrimaryLight = new(Color.FromArgb(228, 0, 0, 0));
-    private readonly SolidColorBrush _brushTextSecondaryLight = new(Color.FromArgb(158, 0, 0, 0));
-    private readonly SolidColorBrush _brushTextTertiaryLight = new(Color.FromArgb(114, 0, 0, 0));
-    private readonly SolidColorBrush _brushTextDisabledLight = new(Color.FromArgb(92, 0, 0, 0));
+    private SolidColorBrush? _brushTextPrimaryLight;
+    private SolidColorBrush? _brushTextSecondaryLight;
+    private SolidColorBrush? _brushTextTertiaryLight;
+    private SolidColorBrush? _brushTextDisabledLight;
 
-    private readonly SolidColorBrush _brushSuccessDark = new(Color.FromArgb(255, 52, 211, 153));
-    private readonly SolidColorBrush _brushSuccessLight = new(Color.FromArgb(255, 15, 123, 70));
-    private readonly SolidColorBrush _brushWarningDark = new(Color.FromArgb(255, 245, 158, 11));
-    private readonly SolidColorBrush _brushWarningLight = new(Color.FromArgb(255, 180, 83, 9));
-    private readonly SolidColorBrush _brushCriticalDark = new(Color.FromArgb(255, 255, 153, 164));
-    private readonly SolidColorBrush _brushCriticalLight = new(Color.FromArgb(255, 196, 43, 28));
+    private SolidColorBrush? _brushSuccessDark;
+    private SolidColorBrush? _brushSuccessLight;
+    private SolidColorBrush? _brushWarningDark;
+    private SolidColorBrush? _brushWarningLight;
+    private SolidColorBrush? _brushCriticalDark;
+    private SolidColorBrush? _brushCriticalLight;
+
+    private SolidColorBrush BrushTransparent => _brushTransparent ??= new(Colors.Transparent);
+    private SolidColorBrush BrushOledBlack => _brushOledBlack ??= new(Colors.Black);
+    private SolidColorBrush BrushOledCardHover => _brushOledCardHover ??= new(Color.FromArgb(255, 22, 24, 30));
+    private SolidColorBrush BrushDarkGlassCard => _brushDarkGlassCard ??= new(Color.FromArgb(24, 255, 255, 255));
+    private SolidColorBrush BrushDarkGlassHover => _brushDarkGlassHover ??= new(Color.FromArgb(38, 255, 255, 255));
+    private SolidColorBrush BrushDarkGlassBorder => _brushDarkGlassBorder ??= new(Color.FromArgb(40, 255, 255, 255));
+    private SolidColorBrush BrushLightGlassCard => _brushLightGlassCard ??= new(Color.FromArgb(184, 255, 255, 255));
+    private SolidColorBrush BrushLightGlassHover => _brushLightGlassHover ??= new(Color.FromArgb(224, 255, 255, 255));
+    private SolidColorBrush BrushLightGlassBorder => _brushLightGlassBorder ??= new(Color.FromArgb(30, 0, 0, 0));
 
     private bool IsOledTheme => _personalization.ThemeMode == "oled";
 
@@ -101,46 +115,83 @@ public sealed partial class MainWindow
             ? RootGrid.ActualTheme == ElementTheme.Dark
             : _lastSystemTheme == ElementTheme.Dark);
 
-    private SolidColorBrush TextPrimaryBrush => IsDarkTheme ? _brushTextPrimaryDark : _brushTextPrimaryLight;
-    private SolidColorBrush TextSecondaryBrush => IsDarkTheme ? _brushTextSecondaryDark : _brushTextSecondaryLight;
-    private SolidColorBrush TextTertiaryBrush => IsDarkTheme ? _brushTextTertiaryDark : _brushTextTertiaryLight;
-    private SolidColorBrush TextDisabledBrush => IsDarkTheme ? _brushTextDisabledDark : _brushTextDisabledLight;
+    private SolidColorBrush TextPrimaryBrush => IsDarkTheme
+        ? (_brushTextPrimaryDark ??= new(Color.FromArgb(245, 255, 255, 255)))
+        : (_brushTextPrimaryLight ??= new(Color.FromArgb(228, 0, 0, 0)));
+
+    private SolidColorBrush TextSecondaryBrush => IsDarkTheme
+        ? (_brushTextSecondaryDark ??= new(Color.FromArgb(197, 255, 255, 255)))
+        : (_brushTextSecondaryLight ??= new(Color.FromArgb(158, 0, 0, 0)));
+
+    private SolidColorBrush TextTertiaryBrush => IsDarkTheme
+        ? (_brushTextTertiaryDark ??= new(Color.FromArgb(139, 255, 255, 255)))
+        : (_brushTextTertiaryLight ??= new(Color.FromArgb(114, 0, 0, 0)));
+
+    private SolidColorBrush TextDisabledBrush => IsDarkTheme
+        ? (_brushTextDisabledDark ??= new(Color.FromArgb(93, 255, 255, 255)))
+        : (_brushTextDisabledLight ??= new(Color.FromArgb(92, 0, 0, 0)));
 
     private SolidColorBrush CardDefaultBrush => IsOledTheme
-        ? _brushOledCard
-        : (IsDarkTheme ? _brushDarkCard : _brushLightCard);
+        ? (_brushOledCard ??= new(Color.FromArgb(255, 14, 15, 19)))
+        : (IsDarkTheme
+            ? (_brushDarkCard ??= new(Color.FromArgb(18, 255, 255, 255)))
+            : (_brushLightCard ??= new(Color.FromArgb(235, 255, 255, 255))));
 
     private SolidColorBrush CardHoverBrush => IsOledTheme
-        ? _brushOledCardHover
-        : (IsDarkTheme ? _brushDarkCardHover : _brushLightCardHover);
+        ? BrushOledCardHover
+        : (IsDarkTheme
+            ? (_brushDarkCardHover ??= new(Color.FromArgb(28, 255, 255, 255)))
+            : (_brushLightCardHover ??= new(Color.FromArgb(248, 255, 255, 255))));
 
     private SolidColorBrush CardBorderBrush => IsOledTheme
-        ? _brushOledBorder
-        : (IsDarkTheme ? _brushDarkBorder : _brushLightBorder);
+        ? (_brushOledBorder ??= new(Color.FromArgb(34, 255, 255, 255)))
+        : (IsDarkTheme
+            ? (_brushDarkBorder ??= new(Color.FromArgb(24, 255, 255, 255)))
+            : (_brushLightBorder ??= new(Color.FromArgb(20, 0, 0, 0))));
 
     private SolidColorBrush ControlFillBrush => IsOledTheme
-        ? _brushOledControlFill
-        : (IsDarkTheme ? _brushDarkControlFill : _brushLightControlFill);
+        ? (_brushOledControlFill ??= new(Color.FromArgb(255, 21, 23, 29)))
+        : (IsDarkTheme
+            ? (_brushDarkControlFill ??= new(Color.FromArgb(18, 255, 255, 255)))
+            : (_brushLightControlFill ??= new(Color.FromArgb(224, 247, 247, 251))));
 
     private SolidColorBrush ControlStrokeBrush => IsOledTheme
-        ? _brushOledControlStroke
-        : (IsDarkTheme ? _brushDarkControlStroke : _brushLightControlStroke);
+        ? (_brushOledControlStroke ??= new(Color.FromArgb(36, 255, 255, 255)))
+        : (IsDarkTheme
+            ? (_brushDarkControlStroke ??= new(Color.FromArgb(27, 255, 255, 255)))
+            : (_brushLightControlStroke ??= new(Color.FromArgb(24, 0, 0, 0))));
 
     private SolidColorBrush DividerBrush => IsOledTheme
-        ? _brushOledDivider
-        : (IsDarkTheme ? _brushDarkDivider : _brushLightDivider);
+        ? (_brushOledDivider ??= new(Color.FromArgb(30, 255, 255, 255)))
+        : (IsDarkTheme
+            ? (_brushDarkDivider ??= new(Color.FromArgb(24, 255, 255, 255)))
+            : (_brushLightDivider ??= new(Color.FromArgb(20, 0, 0, 0))));
 
-    private SolidColorBrush SubtleFillBrush => IsDarkTheme ? _brushDarkSubtleFill : _brushLightSubtleFill;
-    private SolidColorBrush SolidCanvasBrush => IsDarkTheme ? _brushSolidDark : _brushSolidLight;
-    private SolidColorBrush SuccessBrush => IsDarkTheme ? _brushSuccessDark : _brushSuccessLight;
-    private SolidColorBrush WarningBrush => IsDarkTheme ? _brushWarningDark : _brushWarningLight;
-    private SolidColorBrush CriticalBrush => IsDarkTheme ? _brushCriticalDark : _brushCriticalLight;
+    private SolidColorBrush SubtleFillBrush => IsDarkTheme
+        ? (_brushDarkSubtleFill ??= new(Color.FromArgb(18, 255, 255, 255)))
+        : (_brushLightSubtleFill ??= new(Color.FromArgb(12, 0, 0, 0)));
+
+    private SolidColorBrush SolidCanvasBrush => IsDarkTheme
+        ? (_brushSolidDark ??= new(Color.FromArgb(255, 24, 25, 30)))
+        : (_brushSolidLight ??= new(Color.FromArgb(255, 244, 243, 248)));
+
+    private SolidColorBrush SuccessBrush => IsDarkTheme
+        ? (_brushSuccessDark ??= new(Color.FromArgb(255, 52, 211, 153)))
+        : (_brushSuccessLight ??= new(Color.FromArgb(255, 15, 123, 70)));
+
+    private SolidColorBrush WarningBrush => IsDarkTheme
+        ? (_brushWarningDark ??= new(Color.FromArgb(255, 245, 158, 11)))
+        : (_brushWarningLight ??= new(Color.FromArgb(255, 180, 83, 9)));
+
+    private SolidColorBrush CriticalBrush => IsDarkTheme
+        ? (_brushCriticalDark ??= new(Color.FromArgb(255, 255, 153, 164)))
+        : (_brushCriticalLight ??= new(Color.FromArgb(255, 196, 43, 28)));
 
     private string S(string key) => SettingsStrings.Get(_state.EffectiveLanguage, key);
 
-    private void InitPersonalization()
+    private void InitPersonalization(PersonalizationState loaded, bool deferVisuals = false)
     {
-        _personalizationRaw = PersonalizationStore.Load();
+        _personalizationRaw = loaded;
         _personalization = PersonalizationStore.Effective(_personalizationRaw, _supporterStore.IsSupporter);
 
         _supporterStore.EntitlementChanged += isSupporter =>
@@ -157,12 +208,30 @@ public sealed partial class MainWindow
             });
         };
 
+        if (deferVisuals)
+        {
+            // Set theme & canvas color synchronously so frame 0 has zero white/dark flash.
+            bool isOled = IsOledTheme;
+            ElementTheme targetTheme = isOled ? ElementTheme.Dark : ElementTheme.Default;
+            if (RootGrid.RequestedTheme != targetTheme)
+            {
+                _isUpdatingTheme = true;
+                try { RootGrid.RequestedTheme = targetTheme; }
+                finally { _isUpdatingTheme = false; }
+            }
+            RootGrid.Background = isOled
+                ? BrushOledBlack
+                : (_personalization.BackdropMaterial == "solid" ? SolidCanvasBrush : BrushTransparent);
+            UpdateTitleBarCaptionColors();
+            return;
+        }
+
         ApplyAllPersonalizationVisuals();
     }
 
     private void StartDeferredSupporterVerification()
     {
-        if (_isWindowClosed) return;
+        if (_isWindowClosed || !StartupManager.IsPackaged()) return;
         IntPtr hwnd = _hwnd;
         _ = Task.Run(async () =>
         {
@@ -267,6 +336,9 @@ public sealed partial class MainWindow
         _cachedAccentFgBrush = _activeAccentFgBrush ?? new SolidColorBrush(GetContrastForegroundColor(accent));
         _cachedAccentPillBgBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)28 : (byte)20, accent.R, accent.G, accent.B));
         _cachedAccentPillBorderBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)48 : (byte)36, accent.R, accent.G, accent.B));
+        _cachedTrayAccentBgBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)36 : (byte)22, accent.R, accent.G, accent.B));
+        _cachedBannerBgBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)22 : (byte)16, accent.R, accent.G, accent.B));
+        _cachedBannerBorderBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)64 : (byte)48, accent.R, accent.G, accent.B));
     }
 
     private static Color MixColor(Color a, Color b, double t) => Color.FromArgb(
@@ -354,8 +426,8 @@ public sealed partial class MainWindow
 
         string mat = _personalization.BackdropMaterial;
         RootGrid.Background = isOled
-            ? _brushOledBlack
-            : (mat == "solid" ? SolidCanvasBrush : _brushTransparent);
+            ? BrushOledBlack
+            : (mat == "solid" ? SolidCanvasBrush : BrushTransparent);
 
         string targetBackdropKey = isOled
             ? "none"
@@ -439,7 +511,8 @@ public sealed partial class MainWindow
             _hasAppliedCustomAccent = false;
 
             ClearCustomControlAccent(MasterSwitch);
-            ClearCustomControlAccent(StartAtLoginToggle);
+            if (_settingsViewLoaded && StartAtLoginToggle is not null)
+                ClearCustomControlAccent(StartAtLoginToggle);
             return;
         }
 
@@ -492,7 +565,8 @@ public sealed partial class MainWindow
         RootGrid.Resources.MergedDictionaries.Add(dict);
 
         ApplyToggleSwitchAccent(MasterSwitch, baseBrush, hoverBrush, pressedBrush, fgBrush);
-        ApplyToggleSwitchAccent(StartAtLoginToggle, baseBrush, hoverBrush, pressedBrush, fgBrush);
+        if (_settingsViewLoaded && StartAtLoginToggle is not null)
+            ApplyToggleSwitchAccent(StartAtLoginToggle, baseBrush, hoverBrush, pressedBrush, fgBrush);
     }
 
     private static void ApplyToggleSwitchAccent(ToggleSwitch sw, Brush baseBrush, Brush hoverBrush, Brush pressedBrush, Brush fgBrush)
@@ -541,10 +615,18 @@ public sealed partial class MainWindow
     {
         if (!_personalization.AmbientGlow)
         {
-            AmbientGlowLayer.Visibility = Visibility.Collapsed;
-            AmbientGlowLayer.Background = null;
+            if (AmbientGlowLayer is not null)
+            {
+                AmbientGlowLayer.Visibility = Visibility.Collapsed;
+                AmbientGlowLayer.Background = null;
+            }
             return;
         }
+
+        if (AmbientGlowLayer is null)
+            RootGrid.FindName(nameof(AmbientGlowLayer));
+        if (AmbientGlowLayer is null)
+            return;
 
         bool isDark = IsDarkTheme;
         Color c = GetAccentBaseColor();
@@ -587,15 +669,19 @@ public sealed partial class MainWindow
 
     private void ApplySettingsCardSurfaces()
     {
+        if (!_settingsViewLoaded || SettingsGeneralCard is null) return;
+
         var bg = CardDefaultBrush;
         var stroke = CardBorderBrush;
 
-        foreach (var card in new[] { SettingsGeneralCard, SettingsTrayCard, SettingsAppearanceCard, SettingsAboutCard })
-        {
-            card.Background = bg;
-            card.BorderBrush = stroke;
-        }
-
+        SettingsGeneralCard.Background = bg;
+        SettingsGeneralCard.BorderBrush = stroke;
+        SettingsTrayCard.Background = bg;
+        SettingsTrayCard.BorderBrush = stroke;
+        SettingsAppearanceCard.Background = bg;
+        SettingsAppearanceCard.BorderBrush = stroke;
+        SettingsAboutCard.Background = bg;
+        SettingsAboutCard.BorderBrush = stroke;
         SettingsGeneralDivider.Background = DividerBrush;
     }
 
@@ -605,7 +691,7 @@ public sealed partial class MainWindow
         {
             StatusDot.Fill = TextDisabledBrush;
         }
-        else if (_state.Reminders.Any(r => r.Enabled))
+        else if (HasActiveReminders())
         {
             StatusDot.Fill = GetAccentBrush();
         }
@@ -617,7 +703,7 @@ public sealed partial class MainWindow
 
     private void BuildSettingsAppearanceSection()
     {
-        if (_isWindowClosed || !_settingsInitialized) return;
+        if (_isWindowClosed || !_settingsInitialized || !_settingsViewLoaded || SettingsAppearanceHost is null) return;
 
         SettingsAppearanceHost.Children.Clear();
         bool unlocked = _supporterStore.IsSupporter;
@@ -630,8 +716,8 @@ public sealed partial class MainWindow
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14, 12, 14, 12),
-            Background = new SolidColorBrush(Color.FromArgb(isDark ? (byte)22 : (byte)16, accentColor.R, accentColor.G, accentColor.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(isDark ? (byte)64 : (byte)48, accentColor.R, accentColor.G, accentColor.B)),
+            Background = _cachedBannerBgBrush ?? SubtleFillBrush,
+            BorderBrush = _cachedBannerBorderBrush ?? CardBorderBrush,
             BorderThickness = new Thickness(1)
         };
 
@@ -808,7 +894,7 @@ public sealed partial class MainWindow
                 Height = 30,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(15),
-                Background = _brushTransparent,
+                Background = BrushTransparent,
                 BorderThickness = new Thickness(selected ? 2 : 1),
                 BorderBrush = new SolidColorBrush(selected ? selectedRingColor : unselectedRingColor),
                 Content = innerDot,
@@ -1085,14 +1171,14 @@ public sealed partial class MainWindow
                 RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
                 FlowDirection = _state.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
                 Background = isOled
-                    ? _brushOledBlack
-                    : (hasBackdrop ? _brushTransparent : SolidCanvasBrush)
+                    ? BrushOledBlack
+                    : (hasBackdrop ? BrushTransparent : SolidCanvasBrush)
             };
             modalRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
             modalRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             modalRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var dragArea = new Grid { Background = _brushTransparent };
+            var dragArea = new Grid { Background = BrushTransparent };
             Grid.SetRow(dragArea, 0);
             modalRoot.Children.Add(dragArea);
 
@@ -1277,10 +1363,10 @@ public sealed partial class MainWindow
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(selected ? 1.5 : 1),
             BorderBrush = selected
-                ? new SolidColorBrush(accentColor)
+                ? (_cachedAccentBrush ?? GetAccentBrush())
                 : ControlStrokeBrush,
             Background = selected
-                ? new SolidColorBrush(Color.FromArgb(isDark ? (byte)28 : (byte)20, accentColor.R, accentColor.G, accentColor.B))
+                ? (_cachedAccentPillBgBrush ?? SubtleFillBrush)
                 : ControlFillBrush,
             Content = stack
         };

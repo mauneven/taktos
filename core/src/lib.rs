@@ -76,11 +76,11 @@ pub unsafe extern "C" fn taktos_free_string(ptr: *mut c_char) {
 
 #[no_mangle]
 pub extern "C" fn taktos_get_state() -> *mut c_char {
-    let guard = match engine().lock() {
+    let mut guard = match engine().lock() {
         Ok(g) => g,
         Err(e) => return to_c_json::<()>(Err(format!("Engine lock poisoned: {e}"))),
     };
-    to_c_json(Ok(guard.snapshot()))
+    to_c_json(Ok(guard.refresh_snapshot()))
 }
 
 #[no_mangle]
@@ -90,6 +90,26 @@ pub extern "C" fn taktos_tick() -> *mut c_char {
         Err(e) => return to_c_json::<()>(Err(format!("Engine lock poisoned: {e}"))),
     };
     to_c_json(Ok(guard.tick()))
+}
+
+/// Lightweight per-second tick for visible countdown patching (~80% smaller JSON payload).
+#[no_mangle]
+pub extern "C" fn taktos_tick_fast() -> *mut c_char {
+    let mut guard = match engine().lock() {
+        Ok(g) => g,
+        Err(e) => return to_c_json::<()>(Err(format!("Engine lock poisoned: {e}"))),
+    };
+    to_c_json(Ok(guard.tick_fast()))
+}
+
+/// Event-driven sleep duration in milliseconds for background timer (-1 = sleep indefinitely).
+#[no_mangle]
+pub extern "C" fn taktos_next_due_ms() -> i64 {
+    let guard = match engine().lock() {
+        Ok(g) => g,
+        Err(_) => return 2000,
+    };
+    guard.next_due_ms()
 }
 
 /// Zero-allocation fast path for hidden/minimized background polling:
